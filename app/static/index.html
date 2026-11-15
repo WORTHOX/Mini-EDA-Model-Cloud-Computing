@@ -3,1019 +3,1908 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Weight-Space EDA Engine</title>
+    <title>WEIGHT_SPACE // EDA_CONSOLE</title>
+    <!-- Fonts: Inter Tight & JetBrains Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Plotly.js -->
     <script src="https://cdn.plot.ly/plotly-2.32.0.min.js"></script>
     <style>
+        /* ═══════════════════════════════════════════════════════════════════════════
+           1. DESIGN TOKENS & ROOT SPECIFICATION
+           ═══════════════════════════════════════════════════════════════════════════ */
         :root {
-            --bg-primary: #0a0a0f;
-            --bg-secondary: #12121a;
-            --bg-card: #1a1a2e;
-            --bg-hover: #222240;
-            --text-primary: #e8e8f0;
-            --text-secondary: #9898b0;
-            --text-muted: #606080;
-            --accent: #6c63ff;
-            --accent-hover: #7f78ff;
-            --accent-glow: rgba(108, 99, 255, 0.15);
-            --success: #34d399;
-            --warning: #fbbf24;
-            --danger: #f87171;
-            --border: #2a2a40;
-            --radius: 12px;
-            --radius-sm: 8px;
-            --shadow: 0 4px 24px rgba(0,0,0,0.4);
+            /* ── Background & Surfaces (Jet Black / Deep Night Ground) ── */
+            --bg-ground:       #000000;   /* Pure Jet Black */
+            --bg-panel:        #0f1013;   /* Panel & card background */
+            --bg-surface:      #18191e;   /* Hover states, inputs, elevated blocks */
+            --border-line:     #272930;   /* 1px crisp hairlines & borders */
+            --border-faint:    rgba(255, 255, 255, 0.05);
+
+            /* ── Typography & Readability (Warm Paper, Anti-Glance Strain) ── */
+            --text-primary:    #f3efe6;   /* Warm off-white paper for primary content */
+            --text-bright:     #ffffff;   /* Pure white highlights for headings & KPIs */
+            --text-muted:      #9c9992;   /* Secondary metadata, subtitles, table headers */
+            --text-faint:      #5c5954;   /* Disabled states, subtle timestamps */
+
+            /* ── Punchy Laser Accents (High Saturated Semantic Colors) ── */
+            --accent-blue:     #4285f4;   /* Electric Cobalt (Primary Actions / Selection) */
+            --accent-cyan:     #4cc9f0;   /* High-Voltage Sky Cyan (Data streams / Telemetry) */
+            --accent-green:    #4ade80;   /* Clean Emerald (Safe / Healthy / Positive KPI) */
+            --accent-gold:     #ffb020;   /* Boost Gold / Amber (Warning / Medium Latency) */
+            --accent-yellow:   #fbbc04;   /* Laser Yellow (Alerts / Scans) */
+            --accent-coral:    #ff6b4a;   /* Hot Coral (Secondary Warnings) */
+            --accent-red:      #ea4335;   /* Crimson Alert (Critical Errors / Attacks) */
+            --accent-magenta:  #f84464;   /* Hot Magenta (Anomalies / Breaches) */
+            --accent-purple:   #a78bfa;   /* Lilac Violet (Special categories / Machine Learning) */
+
+            /* ── Fonts ── */
+            --font-ui:         'Inter Tight', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            --font-mono:       'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
+
+            /* ── Geometry & Motion ── */
+            --radius-xs:       2px;
+            --radius-sm:       4px;
+            --radius-md:       6px;
+            --dur-fast:        120ms;
+            --ease:            cubic-bezier(0.16, 1, 0.3, 1);
         }
 
-        * { margin: 0; padding: 0; box-sizing: border-box; }
+        /* ═══════════════════════════════════════════════════════════════════════════
+           2. BASE RESET & TECHNICAL GRID OVERLAY
+           ═══════════════════════════════════════════════════════════════════════════ */
+        *, *::before, *::after {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
 
         body {
-            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
-            background: var(--bg-primary);
+            background-color: var(--bg-ground);
+            background-image: 
+                linear-gradient(rgba(243, 239, 230, 0.02) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(243, 239, 230, 0.02) 1px, transparent 1px);
+            background-size: 32px 32px;
             color: var(--text-primary);
+            font-family: var(--font-ui);
+            font-size: 14px;
+            line-height: 1.5;
+            -webkit-font-smoothing: antialiased;
+            -moz-osx-font-smoothing: grayscale;
             min-height: 100vh;
-            line-height: 1.6;
+            display: flex;
+            flex-direction: column;
         }
 
-        /* ---- Header ---- */
-        .header {
-            background: var(--bg-secondary);
-            border-bottom: 1px solid var(--border);
-            padding: 16px 32px;
+        ::selection {
+            background: var(--accent-blue);
+            color: #ffffff;
+        }
+
+        /* ═══════════════════════════════════════════════════════════════════════════
+           3. TOP NAVIGATION BAR (ERGONOMIC 80PX HEIGHT)
+           ═══════════════════════════════════════════════════════════════════════════ */
+        .top-nav {
+            height: 80px;
+            position: sticky;
+            top: 0;
+            z-index: 1000;
+            background-color: var(--bg-ground);
+            border-bottom: 1px solid var(--border-line);
             display: flex;
             align-items: center;
             justify-content: space-between;
-            position: sticky;
-            top: 0;
-            z-index: 100;
-            backdrop-filter: blur(12px);
+            padding: 0 28px;
         }
-        .header h1 {
-            font-size: 18px;
+
+        .brand-block {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            user-select: none;
+        }
+
+        .brand-title {
+            font-family: var(--font-mono);
             font-weight: 700;
-            letter-spacing: -0.02em;
-        }
-        .header h1 span { color: var(--accent); }
-        .header-meta {
+            font-size: 1rem;
+            letter-spacing: 0.12em;
+            text-transform: uppercase;
+            color: var(--text-bright);
             display: flex;
             align-items: center;
-            gap: 16px;
-            font-size: 13px;
-            color: var(--text-secondary);
+            gap: 8px;
         }
-        .status-badge {
+
+        .brand-title .sys-code {
+            color: var(--accent-cyan);
+            font-size: 0.85rem;
+        }
+
+        .brand-subtitle {
+            font-family: var(--font-mono);
+            font-size: 0.65rem;
+            letter-spacing: 0.14em;
+            text-transform: uppercase;
+            color: var(--text-muted);
+        }
+
+        .nav-tabs {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            height: 100%;
+        }
+
+        .nav-tab-btn {
+            height: 44px;
+            padding: 0 18px;
+            background: transparent;
+            border: 1px solid transparent;
+            border-bottom: 2px solid transparent;
+            border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+            color: var(--text-muted);
+            font-family: var(--font-mono);
+            font-size: 0.78rem;
+            font-weight: 600;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+            box-shadow: none !important;
+        }
+
+        .nav-tab-btn:hover {
+            color: var(--text-primary);
+            background: var(--bg-surface);
+        }
+
+        .nav-tab-btn.active {
+            color: var(--text-bright);
+            border-bottom: 2px solid var(--accent-blue);
+            background: rgba(66, 133, 244, 0.05);
+        }
+
+        .hotkey-badge {
+            font-family: var(--font-mono);
+            font-size: 0.65rem;
+            color: var(--text-faint);
+            background: var(--bg-panel);
+            border: 1px solid var(--border-line);
+            padding: 1px 5px;
+            border-radius: var(--radius-xs);
+        }
+
+        .nav-tab-btn.active .hotkey-badge {
+            color: var(--accent-blue);
+            border-color: rgba(66, 133, 244, 0.3);
+        }
+
+        .nav-right-telemetry {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .status-beacon {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 12px;
+            background: var(--bg-panel);
+            border: 1px solid var(--border-line);
+            border-radius: var(--radius-sm);
+            font-family: var(--font-mono);
+            font-size: 0.72rem;
+            letter-spacing: 0.06em;
+            color: var(--text-primary);
+        }
+
+        /* STRICT ANTI-SLOP: Solid 8px dot, NO pulsing animations */
+        .beacon-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background-color: var(--accent-green);
+            flex-shrink: 0;
+        }
+
+        .beacon-dot.warn { background-color: var(--accent-gold); }
+        .beacon-dot.alert { background-color: var(--accent-red); }
+
+        .dataset-tag {
+            font-family: var(--font-mono);
+            font-size: 0.72rem;
+            color: var(--accent-cyan);
+            background: rgba(76, 201, 240, 0.08);
+            border: 1px solid rgba(76, 201, 240, 0.25);
+            padding: 6px 12px;
+            border-radius: var(--radius-sm);
+            max-width: 240px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .btn-header-action {
+            height: 36px;
+            padding: 0 14px;
+            background: var(--bg-surface);
+            border: 1px solid var(--border-line);
+            border-radius: var(--radius-sm);
+            color: var(--text-primary);
+            font-family: var(--font-mono);
+            font-size: 0.75rem;
+            font-weight: 600;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+            text-decoration: none;
             display: inline-flex;
             align-items: center;
             gap: 6px;
-            padding: 4px 12px;
-            border-radius: 20px;
-            font-size: 12px;
-            font-weight: 500;
-        }
-        .status-badge.connected {
-            background: rgba(52, 211, 153, 0.1);
-            color: var(--success);
-            border: 1px solid rgba(52, 211, 153, 0.2);
-        }
-        .status-badge.disconnected {
-            background: rgba(248, 113, 113, 0.1);
-            color: var(--danger);
-            border: 1px solid rgba(248, 113, 113, 0.2);
-        }
-        .status-dot {
-            width: 6px; height: 6px;
-            border-radius: 50%;
-            background: currentColor;
-        }
-
-        /* ---- Navigation Tabs ---- */
-        .nav-tabs {
-            display: flex;
-            gap: 2px;
-            padding: 0 32px;
-            background: var(--bg-secondary);
-            border-bottom: 1px solid var(--border);
-        }
-        .nav-tab {
-            padding: 12px 24px;
-            font-size: 14px;
-            font-weight: 500;
-            color: var(--text-secondary);
             cursor: pointer;
-            border: none;
-            background: none;
-            border-bottom: 2px solid transparent;
-            transition: all 0.2s;
-        }
-        .nav-tab:hover { color: var(--text-primary); }
-        .nav-tab.active {
-            color: var(--accent);
-            border-bottom-color: var(--accent);
+            transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+            box-shadow: none !important;
         }
 
-        /* ---- Main Content ---- */
-        .main { padding: 24px 32px; max-width: 1440px; margin: 0 auto; }
-
-        /* ---- Upload Section ---- */
-        .upload-zone {
-            border: 2px dashed var(--border);
-            border-radius: var(--radius);
-            padding: 48px;
-            text-align: center;
-            cursor: pointer;
-            transition: all 0.3s;
-            background: var(--bg-secondary);
-            margin-bottom: 24px;
-        }
-        .upload-zone:hover, .upload-zone.dragover {
-            border-color: var(--accent);
-            background: var(--accent-glow);
-        }
-        .upload-zone svg { margin-bottom: 12px; opacity: 0.6; }
-        .upload-zone h3 {
-            font-size: 16px;
-            font-weight: 600;
-            margin-bottom: 4px;
-        }
-        .upload-zone p {
-            font-size: 13px;
-            color: var(--text-muted);
-        }
-        .upload-zone input[type="file"] { display: none; }
-
-        /* ---- Loading ---- */
-        .loading-overlay {
-            position: fixed;
-            top: 0; left: 0; right: 0; bottom: 0;
-            background: rgba(10,10,15,0.85);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            z-index: 999;
-            backdrop-filter: blur(4px);
-        }
-        .loading-overlay.hidden { display: none; }
-        .spinner {
-            width: 40px; height: 40px;
-            border: 3px solid var(--border);
-            border-top-color: var(--accent);
-            border-radius: 50%;
-            animation: spin 0.8s linear infinite;
-        }
-        @keyframes spin { to { transform: rotate(360deg); } }
-        .loading-text {
-            margin-top: 16px;
-            font-size: 14px;
-            color: var(--text-secondary);
+        .btn-header-action:hover {
+            background: var(--border-line);
+            border-color: var(--text-faint);
         }
 
-        /* ---- KPI Cards Row ---- */
-        .kpi-grid {
+        /* ═══════════════════════════════════════════════════════════════════════════
+           4. WORKSPACE LAYOUT & PAGES
+           ═══════════════════════════════════════════════════════════════════════════ */
+        .workspace {
+            flex: 1;
+            padding: 24px 28px 48px;
+            max-width: 1680px;
+            width: 100%;
+            margin: 0 auto;
+        }
+
+        .tab-page {
+            display: none;
+        }
+
+        .tab-page.active {
+            display: block;
+        }
+
+        /* ═══════════════════════════════════════════════════════════════════════════
+           5. MISSION / HERO BANNER (SPLIT 2-COLUMN GRID)
+           ═══════════════════════════════════════════════════════════════════════════ */
+        .hero-banner {
             display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-            gap: 16px;
-            margin-bottom: 32px;
+            grid-template-columns: 1.4fr 1fr;
+            gap: 24px;
+            margin-bottom: 24px;
+            background: var(--bg-panel);
+            border: 1px solid var(--border-line);
+            border-radius: var(--radius-md);
+            padding: 28px;
         }
-        .kpi-card {
-            background: var(--bg-card);
-            border: 1px solid var(--border);
-            border-radius: var(--radius-sm);
-            padding: 20px;
-            transition: all 0.2s;
+
+        .hero-left {
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
         }
-        .kpi-card:hover {
-            border-color: var(--accent);
-            box-shadow: 0 0 20px var(--accent-glow);
-        }
-        .kpi-label {
-            font-size: 12px;
-            font-weight: 500;
-            color: var(--text-muted);
+
+        .category-tag {
+            font-family: var(--font-mono);
+            font-size: 0.7rem;
+            font-weight: 600;
+            letter-spacing: 0.14em;
             text-transform: uppercase;
-            letter-spacing: 0.05em;
+            color: var(--accent-cyan);
             margin-bottom: 8px;
         }
-        .kpi-value {
-            font-size: 28px;
+
+        .hero-headline {
+            font-family: var(--font-ui);
             font-weight: 700;
-            color: var(--text-primary);
-            letter-spacing: -0.02em;
-        }
-        .kpi-sub {
-            font-size: 12px;
-            color: var(--text-secondary);
-            margin-top: 4px;
+            font-size: clamp(1.8rem, 2.5vw, 2.4rem);
+            letter-spacing: -0.025em;
+            line-height: 1.15;
+            color: var(--text-bright);
+            margin-bottom: 12px;
         }
 
-        /* ---- Section Headers ---- */
-        .section-header {
+        .hero-desc {
+            color: var(--text-muted);
+            font-size: 0.92rem;
+            line-height: 1.6;
+            margin-bottom: 18px;
+            max-width: 640px;
+        }
+
+        .badge-chips-row {
             display: flex;
-            align-items: center;
-            gap: 12px;
-            margin: 32px 0 16px;
-        }
-        .section-header h2 {
-            font-size: 16px;
-            font-weight: 600;
-        }
-        .section-header .badge {
-            background: var(--accent-glow);
-            color: var(--accent);
-            padding: 2px 10px;
-            border-radius: 12px;
-            font-size: 12px;
-            font-weight: 500;
+            flex-wrap: wrap;
+            gap: 8px;
         }
 
-        /* ---- Chart Grid ---- */
-        .chart-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(480px, 1fr));
-            gap: 20px;
-            margin-bottom: 32px;
+        .chip {
+            font-family: var(--font-mono);
+            font-size: 0.7rem;
+            font-weight: 600;
+            letter-spacing: 0.05em;
+            text-transform: uppercase;
+            padding: 4px 10px;
+            border-radius: var(--radius-sm);
+            background: var(--bg-surface);
+            border: 1px solid var(--border-line);
+            color: var(--text-muted);
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
         }
-        .chart-card {
-            background: var(--bg-card);
-            border: 1px solid var(--border);
-            border-radius: var(--radius);
-            overflow: hidden;
-            transition: all 0.2s;
+
+        .chip.blue   { color: var(--accent-blue); border-color: rgba(66, 133, 244, 0.3); background: rgba(66, 133, 244, 0.06); }
+        .chip.cyan   { color: var(--accent-cyan); border-color: rgba(76, 201, 240, 0.3); background: rgba(76, 201, 240, 0.06); }
+        .chip.green  { color: var(--accent-green); border-color: rgba(74, 222, 128, 0.3); background: rgba(74, 222, 128, 0.06); }
+        .chip.purple { color: var(--accent-purple); border-color: rgba(167, 139, 250, 0.3); background: rgba(167, 139, 250, 0.06); }
+        .chip.gold   { color: var(--accent-gold); border-color: rgba(255, 176, 32, 0.3); background: rgba(255, 176, 32, 0.06); }
+
+        .hero-right-specs {
+            background: var(--bg-ground);
+            border: 1px solid var(--border-line);
+            border-radius: var(--radius-sm);
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
         }
-        .chart-card:hover {
-            border-color: rgba(108, 99, 255, 0.3);
-            box-shadow: var(--shadow);
-        }
-        .chart-card-header {
-            padding: 16px 20px 0;
+
+        .specs-header {
+            font-family: var(--font-mono);
+            font-size: 0.7rem;
+            letter-spacing: 0.12em;
+            text-transform: uppercase;
+            color: var(--text-muted);
+            padding-bottom: 10px;
+            border-bottom: 1px solid var(--border-faint);
             display: flex;
             justify-content: space-between;
-            align-items: flex-start;
-        }
-        .chart-card-header h4 {
-            font-size: 14px;
-            font-weight: 600;
-            color: var(--text-primary);
-        }
-        .chart-type-tag {
-            font-size: 11px;
-            padding: 2px 8px;
-            border-radius: 4px;
-            background: var(--bg-hover);
-            color: var(--text-muted);
-            font-weight: 500;
-        }
-        .chart-body { padding: 8px 12px; min-height: 320px; }
-        .chart-summary {
-            padding: 12px 20px;
-            font-size: 13px;
-            color: var(--text-secondary);
-            border-top: 1px solid var(--border);
-            background: rgba(0,0,0,0.15);
+            align-items: center;
         }
 
-        /* ---- Page 2: Query Panel ---- */
-        .query-panel {
-            background: var(--bg-secondary);
-            border: 1px solid var(--border);
-            border-radius: var(--radius);
-            padding: 24px;
+        .specs-grid {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 10px;
+            margin-top: 14px;
+        }
+
+        .spec-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-family: var(--font-mono);
+            font-size: 0.78rem;
+        }
+
+        .spec-key {
+            color: var(--text-faint);
+            text-transform: uppercase;
+        }
+
+        .spec-val {
+            color: var(--text-primary);
+            font-weight: 600;
+        }
+
+        .spec-val.active-wsp {
+            color: var(--accent-green);
+        }
+
+        /* ═══════════════════════════════════════════════════════════════════════════
+           6. VITAL KPI GRID (4-COLUMN HAIRLINE MODULAR GRID)
+           ═══════════════════════════════════════════════════════════════════════════ */
+        .vital-kpi-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 1px;
+            background-color: var(--border-line);
+            border: 1px solid var(--border-line);
+            border-radius: var(--radius-md);
+            overflow: hidden;
             margin-bottom: 24px;
         }
-        .query-input-row {
+
+        .kpi-card {
+            background: var(--bg-ground);
+            padding: 24px 20px;
+            position: relative;
             display: flex;
-            gap: 12px;
+            flex-direction: column;
+            justify-content: space-between;
+            min-height: 128px;
         }
-        .query-input {
-            flex: 1;
-            padding: 14px 18px;
-            border-radius: var(--radius-sm);
-            border: 1px solid var(--border);
-            background: var(--bg-primary);
-            color: var(--text-primary);
-            font-size: 15px;
-            font-family: inherit;
-            outline: none;
-            transition: border-color 0.2s;
+
+        .kpi-card::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 2px;
+            background-color: var(--accent-blue);
         }
-        .query-input:focus { border-color: var(--accent); }
-        .query-input::placeholder { color: var(--text-muted); }
-        .query-btn {
-            padding: 14px 28px;
-            border-radius: var(--radius-sm);
-            border: none;
-            background: var(--accent);
-            color: #fff;
-            font-size: 14px;
+
+        .kpi-card:nth-child(2)::before { background-color: var(--accent-coral); }
+        .kpi-card:nth-child(3)::before { background-color: var(--accent-green); }
+        .kpi-card:nth-child(4)::before { background-color: var(--accent-gold); }
+
+        .kpi-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 8px;
+        }
+
+        .kpi-label {
+            font-family: var(--font-mono);
+            font-size: 0.72rem;
             font-weight: 600;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            color: var(--text-muted);
+        }
+
+        .kpi-bracket {
+            font-family: var(--font-mono);
+            font-size: 0.65rem;
+            color: var(--text-faint);
+        }
+
+        .kpi-numeral {
+            font-family: var(--font-mono);
+            font-size: 2.2rem;
+            font-weight: 700;
+            color: var(--text-bright);
+            line-height: 1.1;
+            font-variant-numeric: tabular-nums;
+            margin-bottom: 6px;
+        }
+
+        .kpi-subtext {
+            font-family: var(--font-mono);
+            font-size: 0.72rem;
+            color: var(--text-faint);
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        /* ═══════════════════════════════════════════════════════════════════════════
+           7. ACTION BUTTONS & SLEEK FORM CONTROLS
+           ═══════════════════════════════════════════════════════════════════════════ */
+        .btn {
+            height: 44px;
+            padding: 0 20px;
+            border-radius: var(--radius-sm);
+            font-family: var(--font-ui);
+            font-size: 0.84rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
             cursor: pointer;
-            transition: all 0.2s;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            transition: all var(--dur-fast) var(--ease);
+            border: 1px solid transparent;
+            box-shadow: none !important;
+            user-select: none;
             white-space: nowrap;
         }
-        .query-btn:hover { background: var(--accent-hover); }
-        .query-btn:disabled {
-            opacity: 0.5;
+
+        .btn-sm {
+            height: 34px;
+            padding: 0 14px;
+            font-size: 0.75rem;
+        }
+
+        .btn-primary {
+            background-color: var(--accent-blue);
+            color: #ffffff;
+            border-color: rgba(255, 255, 255, 0.15);
+        }
+
+        .btn-primary:hover:not(:disabled) {
+            background-color: #3b78e7;
+            border-color: rgba(255, 255, 255, 0.3);
+        }
+
+        .btn-primary:disabled {
+            opacity: 0.45;
             cursor: not-allowed;
         }
 
-        /* ---- Query Result ---- */
-        .query-result { margin-top: 24px; }
-        .result-summary {
-            background: var(--bg-card);
-            border: 1px solid var(--border);
-            border-radius: var(--radius-sm);
-            padding: 16px 20px;
-            margin-bottom: 16px;
-            font-size: 14px;
-            line-height: 1.7;
-        }
-        .result-summary strong { color: var(--accent); }
-        .plan-debug {
-            background: var(--bg-primary);
-            border: 1px solid var(--border);
-            border-radius: var(--radius-sm);
-            padding: 16px;
-            font-family: 'JetBrains Mono', 'Fira Code', monospace;
-            font-size: 12px;
-            color: var(--text-secondary);
-            overflow-x: auto;
-            margin-top: 12px;
+        .btn-surface {
+            background-color: var(--bg-panel);
+            color: var(--text-primary);
+            border-color: var(--border-line);
         }
 
-        /* ---- Pivot Table ---- */
-        .pivot-table {
-            width: 100%;
-            border-collapse: collapse;
-            font-size: 13px;
-        }
-        .pivot-table th {
-            background: var(--bg-hover);
-            padding: 10px 14px;
-            text-align: left;
-            font-weight: 600;
-            color: var(--text-secondary);
-            border-bottom: 1px solid var(--border);
-            position: sticky;
-            top: 0;
-        }
-        .pivot-table td {
-            padding: 8px 14px;
-            border-bottom: 1px solid rgba(42,42,64,0.5);
-        }
-        .pivot-table tr:hover td {
-            background: var(--bg-hover);
+        .btn-surface:hover:not(:disabled) {
+            background-color: var(--bg-surface);
+            border-color: var(--text-faint);
         }
 
-        /* ---- Schema info ---- */
-        .schema-bar {
+        .input-group {
             display: flex;
-            gap: 16px;
-            padding: 12px 20px;
-            background: var(--bg-card);
-            border-radius: var(--radius-sm);
-            border: 1px solid var(--border);
-            margin-bottom: 24px;
-            font-size: 13px;
-            color: var(--text-secondary);
-            flex-wrap: wrap;
-        }
-        .schema-bar .chip {
-            padding: 4px 10px;
-            background: var(--bg-hover);
-            border-radius: 6px;
-            font-weight: 500;
+            flex-direction: column;
+            gap: 6px;
         }
 
-        /* ---- Suggestions ---- */
-        .suggestions {
+        .input-label {
+            font-family: var(--font-mono);
+            font-size: 0.7rem;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            color: var(--text-muted);
+        }
+
+        .text-input {
+            height: 44px;
+            background-color: var(--bg-surface);
+            border: 1px solid var(--border-line);
+            border-radius: var(--radius-sm);
+            color: var(--text-primary);
+            font-family: var(--font-mono);
+            font-size: 0.88rem;
+            padding: 0 16px;
+            transition: border-color var(--dur-fast) var(--ease);
+            width: 100%;
+        }
+
+        .text-input:focus {
+            outline: 2px solid var(--accent-blue) !important;
+            outline-offset: 2px !important;
+            border-color: var(--accent-blue);
+        }
+
+        /* ═══════════════════════════════════════════════════════════════════════════
+           8. INGEST & DATASET PANEL
+           ═══════════════════════════════════════════════════════════════════════════ */
+        .ingest-grid {
+            display: grid;
+            grid-template-columns: 1.2fr 1fr;
+            gap: 24px;
+            margin-bottom: 24px;
+        }
+
+        .cockpit-panel {
+            background: var(--bg-panel);
+            border: 1px solid var(--border-line);
+            border-radius: var(--radius-md);
+            padding: 24px;
+        }
+
+        .panel-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 18px;
+            padding-bottom: 12px;
+            border-bottom: 1px solid var(--border-faint);
+        }
+
+        .panel-title {
+            font-family: var(--font-mono);
+            font-size: 0.82rem;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            color: var(--text-bright);
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .upload-dropzone {
+            border: 1px dashed var(--border-line);
+            border-radius: var(--radius-sm);
+            padding: 36px 20px;
+            text-align: center;
+            background: var(--bg-surface);
+            cursor: pointer;
+            transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+        }
+
+        .upload-dropzone:hover, .upload-dropzone.dragover {
+            border-color: var(--accent-cyan);
+            background: rgba(76, 201, 240, 0.04);
+        }
+
+        .dropzone-label {
+            font-family: var(--font-mono);
+            font-size: 0.88rem;
+            font-weight: 600;
+            color: var(--text-primary);
+            margin-bottom: 6px;
+        }
+
+        .dropzone-sub {
+            font-family: var(--font-mono);
+            font-size: 0.74rem;
+            color: var(--text-muted);
+            margin-bottom: 14px;
+        }
+
+        .sample-presets-block {
+            margin-top: 18px;
+        }
+
+        .sample-presets-title {
+            font-family: var(--font-mono);
+            font-size: 0.7rem;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            color: var(--text-muted);
+            margin-bottom: 10px;
+        }
+
+        .sample-btn-row {
             display: flex;
             gap: 8px;
             flex-wrap: wrap;
+        }
+
+        /* ═══════════════════════════════════════════════════════════════════════════
+           9. HIGH-DENSITY SCHEMA TELEMETRY MATRIX (DATA TABLES)
+           ═══════════════════════════════════════════════════════════════════════════ */
+        .table-frame {
+            border: 1px solid var(--border-line);
+            border-radius: var(--radius-sm);
+            overflow-x: auto;
+            background: var(--bg-ground);
+        }
+
+        .telemetry-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-family: var(--font-mono);
+            font-size: 0.78rem;
+        }
+
+        .telemetry-table th {
+            background-color: var(--bg-panel);
+            color: var(--text-muted);
+            font-size: 0.7rem;
+            font-weight: 600;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            text-align: left;
+            padding: 10px 14px;
+            border-bottom: 1px solid var(--border-line);
+            white-space: nowrap;
+        }
+
+        .telemetry-table th.num-col, .telemetry-table td.num-col {
+            text-align: right;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .telemetry-table td {
+            padding: 10px 14px;
+            border-bottom: 1px solid var(--border-faint);
+            color: var(--text-primary);
+            white-space: nowrap;
+        }
+
+        .telemetry-table tr:hover td {
+            background-color: var(--bg-surface);
+        }
+
+        .type-badge {
+            font-size: 0.65rem;
+            padding: 2px 7px;
+            border-radius: var(--radius-xs);
+            letter-spacing: 0.05em;
+            text-transform: uppercase;
+            display: inline-block;
+        }
+
+        .type-numeric { background: rgba(66, 133, 244, 0.12); color: var(--accent-blue); border: 1px solid rgba(66, 133, 244, 0.35); }
+        .type-text    { background: rgba(74, 222, 128, 0.12); color: var(--accent-green); border: 1px solid rgba(74, 222, 128, 0.35); }
+        .type-date    { background: rgba(255, 176, 32, 0.12); color: var(--accent-gold); border: 1px solid rgba(255, 176, 32, 0.35); }
+        .type-geo     { background: rgba(76, 201, 240, 0.12); color: var(--accent-cyan); border: 1px solid rgba(76, 201, 240, 0.35); }
+
+        /* ═══════════════════════════════════════════════════════════════════════════
+           10. BASELINE EDA COCKPIT TIERS & CHART CARDS
+           ═══════════════════════════════════════════════════════════════════════════ */
+        .tier-section {
+            margin-bottom: 32px;
+        }
+
+        .tier-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 14px;
+            padding-bottom: 8px;
+            border-bottom: 1px solid var(--border-line);
+        }
+
+        .tier-title-wrap {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .tier-title {
+            font-family: var(--font-mono);
+            font-size: 0.86rem;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            color: var(--text-bright);
+        }
+
+        .tier-counter {
+            font-family: var(--font-mono);
+            font-size: 0.7rem;
+            color: var(--text-faint);
+            background: var(--bg-surface);
+            padding: 2px 8px;
+            border-radius: var(--radius-xs);
+            border: 1px solid var(--border-line);
+        }
+
+        .chart-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 16px;
+        }
+
+        @media (max-width: 1024px) {
+            .hero-banner, .ingest-grid, .vital-kpi-grid, .chart-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .chart-card {
+            background: var(--bg-panel);
+            border: 1px solid var(--border-line);
+            border-radius: var(--radius-md);
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .chart-card-header {
+            padding: 12px 16px;
+            background: var(--bg-ground);
+            border-bottom: 1px solid var(--border-line);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .chart-card-title {
+            font-family: var(--font-mono);
+            font-size: 0.78rem;
+            font-weight: 600;
+            color: var(--text-primary);
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .chart-type-tag {
+            font-family: var(--font-mono);
+            font-size: 0.65rem;
+            color: var(--accent-cyan);
+            background: rgba(76, 201, 240, 0.08);
+            border: 1px solid rgba(76, 201, 240, 0.25);
+            padding: 2px 6px;
+            border-radius: var(--radius-xs);
+            text-transform: uppercase;
+        }
+
+        .chart-canvas {
+            min-height: 280px;
+            width: 100%;
+            background: var(--bg-panel);
+            padding: 8px;
+        }
+
+        .chart-summary-bar {
+            padding: 10px 16px;
+            background: var(--bg-ground);
+            border-top: 1px solid var(--border-faint);
+            font-family: var(--font-ui);
+            font-size: 0.78rem;
+            color: var(--text-muted);
+            line-height: 1.4;
+        }
+
+        /* ═══════════════════════════════════════════════════════════════════════════
+           11. INTERACTIVE QA CONSOLE & STRUCTURED PLAN TERMINAL
+           ═══════════════════════════════════════════════════════════════════════════ */
+        .qa-input-bar {
+            display: grid;
+            grid-template-columns: 1fr auto auto;
+            gap: 10px;
+            margin-bottom: 16px;
+        }
+
+        .suggestions-strip {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-bottom: 24px;
+        }
+
+        .suggestion-chip {
+            background: var(--bg-panel);
+            border: 1px solid var(--border-line);
+            border-radius: var(--radius-sm);
+            padding: 6px 12px;
+            font-family: var(--font-mono);
+            font-size: 0.73rem;
+            color: var(--text-muted);
+            cursor: pointer;
+            transition: all var(--dur-fast) var(--ease);
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .suggestion-chip:hover {
+            color: var(--text-bright);
+            background: var(--bg-surface);
+            border-color: var(--accent-blue);
+        }
+
+        .qa-results-cockpit {
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+
+        .grounded-answer-box {
+            background: rgba(74, 222, 128, 0.04);
+            border: 1px solid rgba(74, 222, 128, 0.3);
+            border-left: 3px solid var(--accent-green);
+            border-radius: var(--radius-sm);
+            padding: 16px 20px;
+            font-size: 0.95rem;
+            color: var(--text-primary);
+            line-height: 1.5;
+        }
+
+        .grounded-answer-tag {
+            font-family: var(--font-mono);
+            font-size: 0.68rem;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            color: var(--accent-green);
+            margin-bottom: 4px;
+        }
+
+        .telemetry-meta-bar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            align-items: center;
+            font-family: var(--font-mono);
+            font-size: 0.72rem;
+            color: var(--text-muted);
+            padding: 10px 16px;
+            background: var(--bg-panel);
+            border: 1px solid var(--border-line);
+            border-radius: var(--radius-sm);
+        }
+
+        .meta-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+        }
+
+        .meta-pill strong {
+            color: var(--text-bright);
+        }
+
+        .plan-terminal {
+            background: #050507;
+            border: 1px solid var(--border-line);
+            border-radius: var(--radius-sm);
+            overflow: hidden;
             margin-top: 12px;
         }
-        .suggestion-chip {
+
+        .terminal-header {
+            background: var(--bg-surface);
             padding: 8px 14px;
-            border-radius: 20px;
-            border: 1px solid var(--border);
-            background: var(--bg-card);
-            color: var(--text-secondary);
-            font-size: 13px;
-            cursor: pointer;
-            transition: all 0.2s;
-        }
-        .suggestion-chip:hover {
-            border-color: var(--accent);
-            color: var(--text-primary);
-            background: var(--accent-glow);
-        }
-
-        /* ---- Responsive ---- */
-        @media (max-width: 768px) {
-            .main { padding: 16px; }
-            .header { padding: 12px 16px; }
-            .nav-tabs { padding: 0 16px; }
-            .chart-grid { grid-template-columns: 1fr; }
-            .kpi-grid { grid-template-columns: repeat(2, 1fr); }
-            .query-input-row { flex-direction: column; }
-        }
-
-        .page { display: none; }
-        .page.active { display: block; }
-
-        .empty-state {
-            text-align: center;
-            padding: 64px 32px;
+            border-bottom: 1px solid var(--border-line);
+            font-family: var(--font-mono);
+            font-size: 0.7rem;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
             color: var(--text-muted);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
         }
-        .empty-state svg { margin-bottom: 16px; opacity: 0.4; }
-        .empty-state h3 { font-size: 18px; margin-bottom: 8px; color: var(--text-secondary); }
+
+        .terminal-code {
+            padding: 14px;
+            font-family: var(--font-mono);
+            font-size: 0.76rem;
+            color: var(--text-primary);
+            overflow-x: auto;
+            line-height: 1.6;
+        }
+
+        /* ═══════════════════════════════════════════════════════════════════════════
+           12. LOADING OVERLAY (CRISP MONOSPACE)
+           ═══════════════════════════════════════════════════════════════════════════ */
+        .loading-curtain {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.85);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 9999;
+            backdrop-filter: blur(4px);
+        }
+
+        .loading-curtain.active {
+            display: flex;
+        }
+
+        .loading-terminal-box {
+            background: var(--bg-panel);
+            border: 1px solid var(--border-line);
+            border-radius: var(--radius-sm);
+            padding: 24px 32px;
+            min-width: 320px;
+            font-family: var(--font-mono);
+            text-align: center;
+        }
+
+        .loading-indicator-row {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 12px;
+            margin-bottom: 12px;
+        }
+
+        .loading-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: var(--accent-cyan);
+        }
+
+        .loading-text {
+            font-size: 0.85rem;
+            font-weight: 600;
+            color: var(--text-bright);
+            letter-spacing: 0.05em;
+        }
+
+        .loading-subtext {
+            font-size: 0.7rem;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+        }
     </style>
 </head>
 <body>
 
-<!-- Header -->
-<header class="header">
-    <h1><span>⚡</span> Weight-Space EDA Engine</h1>
-    <div class="header-meta">
-        <span id="dataset-name">No dataset loaded</span>
-        <span id="status-badge" class="status-badge disconnected">
-            <span class="status-dot"></span>
-            Idle
-        </span>
-    </div>
-</header>
-
-<!-- Navigation -->
-<nav class="nav-tabs">
-    <button class="nav-tab active" data-page="upload" onclick="switchPage('upload')">Upload</button>
-    <button class="nav-tab" data-page="page1" onclick="switchPage('page1')">📊 Baseline EDA</button>
-    <button class="nav-tab" data-page="page2" onclick="switchPage('page2')">💬 Interactive QA</button>
-</nav>
-
-<!-- Loading Overlay -->
-<div id="loading" class="loading-overlay hidden">
-    <div style="text-align: center;">
-        <div class="spinner"></div>
-        <div class="loading-text" id="loading-text">Processing...</div>
-    </div>
-</div>
-
-<!-- =============== Upload Page =============== -->
-<div class="main">
-    <div id="page-upload" class="page active">
-        <div class="upload-zone" id="upload-zone" onclick="document.getElementById('file-input').click()">
-            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                <polyline points="17 8 12 3 7 8"/>
-                <line x1="12" y1="3" x2="12" y2="15"/>
-            </svg>
-            <h3>Drop your CSV here</h3>
-            <p>or click to browse — any cleaned CSV dataset from any domain</p>
-            <input type="file" id="file-input" accept=".csv" onchange="handleUpload(event)">
+    <!-- ═══════════════════════════════════════════════════════════════════════════
+         TOP NAVIGATION BAR (80PX HEIGHT)
+         ═══════════════════════════════════════════════════════════════════════════ -->
+    <header class="top-nav">
+        <div class="brand-block">
+            <div class="brand-title">
+                WEIGHT_SPACE <span class="sys-code">//</span> EDA_CONSOLE
+            </div>
+            <div class="brand-subtitle">ENGINEERING / TELEMETRY COCKPIT</div>
         </div>
-    </div>
 
-    <!-- =============== Page 1: Baseline EDA =============== -->
-    <div id="page-page1" class="page">
-        <div id="schema-bar" class="schema-bar" style="display:none;"></div>
-        <div id="eda-content">
-            <div class="empty-state">
-                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                    <rect x="3" y="3" width="18" height="18" rx="2"/>
-                    <path d="M3 9h18M9 21V9"/>
-                </svg>
-                <h3>No data loaded</h3>
-                <p>Upload a CSV file to generate automated baseline EDA</p>
+        <nav class="nav-tabs" role="tablist">
+            <button class="nav-tab-btn active" data-tab="tab-ingest" role="tab" aria-selected="true">
+                <span>[INGEST & SCHEMAS]</span>
+                <span class="hotkey-badge">[1]</span>
+            </button>
+            <button class="nav-tab-btn" data-tab="tab-baseline" role="tab" aria-selected="false">
+                <span>[BASELINE EDA]</span>
+                <span class="hotkey-badge">[2]</span>
+            </button>
+            <button class="nav-tab-btn" data-tab="tab-qa" role="tab" aria-selected="false">
+                <span>[INTERACTIVE QA]</span>
+                <span class="hotkey-badge">[3]</span>
+            </button>
+        </nav>
+
+        <div class="nav-right-telemetry">
+            <div class="status-beacon">
+                <span class="beacon-dot" id="beacon-dot"></span>
+                <span id="beacon-status">ONLINE</span>
             </div>
+            <div class="dataset-tag" id="active-dataset-tag">[NO DATASET LOADED]</div>
+            <a href="/docs" target="_blank" class="btn-header-action">[REST_API]</a>
         </div>
-    </div>
+    </header>
 
-    <!-- =============== Page 2: Interactive QA =============== -->
-    <div id="page-page2" class="page">
-        <div class="query-panel">
-            <div class="query-input-row">
-                <input type="text" class="query-input" id="query-input"
-                       placeholder="Ask a question about your data — e.g. 'Total revenue by region' or 'Top 10 products by sales'"
-                       onkeydown="if(event.key==='Enter') submitQuery()">
-                <button class="query-btn" id="query-btn" onclick="submitQuery()" disabled>Analyze</button>
-            </div>
-            <div class="suggestions" id="suggestions"></div>
-        </div>
-        <div id="query-result" class="query-result"></div>
-    </div>
-</div>
+    <!-- ═══════════════════════════════════════════════════════════════════════════
+         MAIN WORKSPACE
+         ═══════════════════════════════════════════════════════════════════════════ -->
+    <main class="workspace">
 
-<script>
-// ============================================================
-// State
-// ============================================================
-let currentPage = 'upload';
-let datasetLoaded = false;
-
-const API = '';  // Same origin
-
-// ============================================================
-// Navigation
-// ============================================================
-function switchPage(page) {
-    currentPage = page;
-    document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
-    document.querySelectorAll('.nav-tab').forEach(t => t.classList.remove('active'));
-    document.getElementById('page-' + page).classList.add('active');
-    document.querySelector(`.nav-tab[data-page="${page}"]`).classList.add('active');
-}
-
-// ============================================================
-// Upload
-// ============================================================
-const uploadZone = document.getElementById('upload-zone');
-uploadZone.addEventListener('dragover', e => { e.preventDefault(); uploadZone.classList.add('dragover'); });
-uploadZone.addEventListener('dragleave', () => uploadZone.classList.remove('dragover'));
-uploadZone.addEventListener('drop', e => {
-    e.preventDefault();
-    uploadZone.classList.remove('dragover');
-    if (e.dataTransfer.files.length) uploadFile(e.dataTransfer.files[0]);
-});
-
-function handleUpload(event) {
-    const file = event.target.files[0];
-    if (file) uploadFile(file);
-}
-
-async function uploadFile(file) {
-    showLoading('Uploading & analyzing dataset...');
-    const form = new FormData();
-    form.append('file', file);
-
-    try {
-        const res = await fetch(API + '/api/upload', { method: 'POST', body: form });
-        if (!res.ok) {
-            const err = await res.json();
-            throw new Error(err.detail || 'Upload failed');
-        }
-        const data = await res.json();
-        datasetLoaded = true;
-
-        // Update header
-        document.getElementById('dataset-name').textContent = data.filename + ' · ' + data.rows.toLocaleString() + ' rows × ' + data.columns + ' cols';
-        document.getElementById('status-badge').className = 'status-badge connected';
-        document.getElementById('status-badge').innerHTML = '<span class="status-dot"></span>Ready';
-        document.getElementById('query-btn').disabled = false;
-
-        // Load baseline EDA
-        showLoading('Generating baseline EDA charts...');
-        await loadBaselineEDA();
-
-        // Generate suggestions for Page 2
-        generateSuggestions(data.column_names);
-
-        hideLoading();
-        switchPage('page1');
-    } catch (err) {
-        hideLoading();
-        alert('Error: ' + err.message);
-    }
-}
-
-// ============================================================
-// Page 1: Baseline EDA
-// ============================================================
-async function loadBaselineEDA() {
-    const res = await fetch(API + '/api/baseline-eda');
-    if (!res.ok) throw new Error('Failed to load EDA');
-    const eda = await res.json();
-
-    // Schema bar
-    const schemaBar = document.getElementById('schema-bar');
-    schemaBar.style.display = 'flex';
-    schemaBar.innerHTML = `
-        <span><strong>${eda.row_count.toLocaleString()}</strong> rows</span>
-        <span><strong>${eda.column_count}</strong> columns</span>
-        ${Object.entries(eda.schema_info || {}).map(([k,v]) => `<span class="chip">${k}: ${v}</span>`).join('')}
-    `;
-
-    const container = document.getElementById('eda-content');
-    container.innerHTML = '';
-
-    // ---- KPI Cards (from univariate CARD types) ----
-    const kpis = (eda.univariate || []).filter(c => c.chart_type === 'CARD' || c.chart_type === 'MULTI_ROW_CARD');
-    if (kpis.length > 0) {
-        const kpiSection = document.createElement('div');
-        kpiSection.innerHTML = `
-            <div class="section-header">
-                <h2>Key Metrics</h2>
-                <span class="badge">${kpis.length} KPIs</span>
-            </div>
-        `;
-        const kpiGrid = document.createElement('div');
-        kpiGrid.className = 'kpi-grid';
-        kpis.forEach(kpi => {
-            if (kpi.data && kpi.data.length > 0) {
-                const row = kpi.data[0];
-                Object.entries(row).forEach(([key, val]) => {
-                    const card = document.createElement('div');
-                    card.className = 'kpi-card';
-                    card.innerHTML = `
-                        <div class="kpi-label">${key}</div>
-                        <div class="kpi-value">${formatKPI(val)}</div>
-                        <div class="kpi-sub">${kpi.title || ''}</div>
-                    `;
-                    kpiGrid.appendChild(card);
-                });
-            }
-        });
-        kpiSection.appendChild(kpiGrid);
-        container.appendChild(kpiSection);
-    }
-
-    // ---- Charts by tier ----
-    const tiers = [
-        { key: 'univariate', label: 'Univariate Analysis', desc: 'Single-variable distributions' },
-        { key: 'bivariate', label: 'Bivariate Analysis', desc: 'Two-variable relationships' },
-        { key: 'multivariate', label: 'Multivariate Analysis', desc: 'Multi-dimensional patterns' },
-    ];
-
-    tiers.forEach(tier => {
-        const charts = (eda[tier.key] || []).filter(c => c.chart_type !== 'CARD' && c.chart_type !== 'MULTI_ROW_CARD');
-        if (charts.length === 0) return;
-
-        const section = document.createElement('div');
-        section.innerHTML = `
-            <div class="section-header">
-                <h2>${tier.label}</h2>
-                <span class="badge">${charts.length} charts</span>
-            </div>
-        `;
-        const grid = document.createElement('div');
-        grid.className = 'chart-grid';
-
-        charts.forEach((chart, idx) => {
-            const card = document.createElement('div');
-            card.className = 'chart-card';
-            const chartId = `chart-${tier.key}-${idx}`;
-            card.innerHTML = `
-                <div class="chart-card-header">
-                    <h4>${chart.title || 'Chart'}</h4>
-                    <span class="chart-type-tag">${chart.chart_type}</span>
+        <!-- ─────────────────────────────────────────────────────────────────
+             TAB 1: INGEST & SCHEMAS
+             ───────────────────────────────────────────────────────────────── -->
+        <section id="tab-ingest" class="tab-page active">
+            <!-- Split 2-Column Hero Mission Banner -->
+            <div class="hero-banner">
+                <div class="hero-left">
+                    <div class="category-tag">SYSTEM ARCHITECTURE // WSP-SYNTHESIS ENGINE</div>
+                    <h1 class="hero-headline">Weight-Space Natural-Language EDA Engine</h1>
+                    <p class="hero-desc">
+                        Domain-agnostic automated exploratory profiling and deterministic natural language QA.
+                        Leverages frontier weight-space parameter steering (Takehi et al., MIT CSAIL 2026) to
+                        synthesize zero-shot domain weights without costly gradient fine-tuning loops.
+                    </p>
+                    <div class="badge-chips-row">
+                        <span class="chip blue">[WSP: TENSOR SYNTHESIS]</span>
+                        <span class="chip cyan">[ZERO EVAL/EXEC INVARIANT]</span>
+                        <span class="chip purple">[POWER BI DAX PARITY]</span>
+                        <span class="chip green">[HIGH-DENSITY PLOTLY]</span>
+                    </div>
                 </div>
-                <div class="chart-body" id="${chartId}"></div>
-                ${chart.summary_text ? `<div class="chart-summary">${chart.summary_text}</div>` : ''}
-            `;
-            grid.appendChild(card);
-            // Render after DOM insertion
-            setTimeout(() => renderChart(chartId, chart), 50);
-        });
 
-        section.appendChild(grid);
-        container.appendChild(section);
-    });
-}
-
-// ============================================================
-// Page 2: Interactive QA
-// ============================================================
-async function submitQuery() {
-    const input = document.getElementById('query-input');
-    const question = input.value.trim();
-    if (!question) return;
-
-    const btn = document.getElementById('query-btn');
-    btn.disabled = true;
-    btn.textContent = 'Analyzing...';
-
-    try {
-        const res = await fetch(API + '/api/query', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ question }),
-        });
-        if (!res.ok) {
-            const err = await res.json();
-            throw new Error(err.detail || 'Query failed');
-        }
-        const result = await res.json();
-        displayQueryResult(result, question);
-    } catch (err) {
-        document.getElementById('query-result').innerHTML = `
-            <div class="result-summary" style="border-color: var(--danger);">
-                <strong>Error:</strong> ${err.message}
+                <div class="hero-right-specs">
+                    <div class="specs-header">
+                        <span>SYSTEM RUNTIME SPECS</span>
+                        <span style="color:var(--accent-green);">[CALIBRATED]</span>
+                    </div>
+                    <div class="specs-grid">
+                        <div class="spec-item">
+                            <span class="spec-key">ENGINE:</span>
+                            <span class="spec-val">WSP-FastAPI-v1.0.0</span>
+                        </div>
+                        <div class="spec-item">
+                            <span class="spec-key">KERNEL:</span>
+                            <span class="spec-val">Takehi-CSAIL-2026-Spec</span>
+                        </div>
+                        <div class="spec-item">
+                            <span class="spec-key">COMPUTATION:</span>
+                            <span class="spec-val">Whitelisted Pandas / DAX</span>
+                        </div>
+                        <div class="spec-item">
+                            <span class="spec-key">WSP TENSORS:</span>
+                            <span class="spec-val active-wsp">[W1, W2, b1] Synthesized</span>
+                        </div>
+                        <div class="spec-item">
+                            <span class="spec-key">SAFETY INVARIANT:</span>
+                            <span class="spec-val">0 eval() / 0 exec() calls</span>
+                        </div>
+                    </div>
+                </div>
             </div>
-        `;
-    } finally {
-        btn.disabled = false;
-        btn.textContent = 'Analyze';
-    }
-}
 
-function displayQueryResult(result, question) {
-    const container = document.getElementById('query-result');
-    container.innerHTML = '';
+            <!-- Ingestion Grid -->
+            <div class="ingest-grid">
+                <!-- Upload Dropzone Panel -->
+                <div class="cockpit-panel">
+                    <div class="panel-header">
+                        <div class="panel-title">[FILE INGESTION PROTOCOL]</div>
+                        <span class="chip">[CSV RFC 4180]</span>
+                    </div>
 
-    // Summary
-    if (result.summary) {
-        const summaryEl = document.createElement('div');
-        summaryEl.className = 'result-summary';
-        summaryEl.innerHTML = `<strong>Answer:</strong> ${result.summary}`;
-        container.appendChild(summaryEl);
-    }
+                    <div class="upload-dropzone" id="upload-dropzone">
+                        <div class="dropzone-label">DRAG & DROP CSV DATASET HERE</div>
+                        <div class="dropzone-sub">OR CLICK TO BROWSE LOCAL STORAGE</div>
+                        <button class="btn btn-sm btn-surface" id="browse-btn" type="button">SELECT CSV FILE</button>
+                        <input type="file" id="csv-file-input" accept=".csv" style="display:none;">
+                    </div>
 
-    // Chart
-    if (result.chart_payload && result.chart_payload.data && result.chart_payload.data.length > 0) {
-        const card = document.createElement('div');
-        card.className = 'chart-card';
-        const chartId = 'query-chart-' + Date.now();
-        card.innerHTML = `
-            <div class="chart-card-header">
-                <h4>${question}</h4>
-                <span class="chart-type-tag">${result.chart_payload.chart_type} · ${result.intent}</span>
+                    <div class="sample-presets-block">
+                        <div class="sample-presets-title">[ONE-CLICK MULTI-DOMAIN SAMPLES]</div>
+                        <div class="sample-btn-row">
+                            <button class="btn btn-sm btn-surface" onclick="loadSampleDataset('retail')">[RETAIL SALES]</button>
+                            <button class="btn btn-sm btn-surface" onclick="loadSampleDataset('healthcare')">[HEALTHCARE ADMISSIONS]</button>
+                            <button class="btn btn-sm btn-surface" onclick="loadSampleDataset('logistics')">[LOGISTICS FREIGHT]</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Live Status & Summary Panel -->
+                <div class="cockpit-panel">
+                    <div class="panel-header">
+                        <div class="panel-title">[ACTIVE TELEMETRY BUFFER]</div>
+                        <span class="chip green" id="buffer-badge">[BUFFER IDLE]</span>
+                    </div>
+
+                    <div id="telemetry-buffer-content" style="color:var(--text-muted); font-family:var(--font-mono); font-size:0.8rem; line-height:1.7;">
+                        Waiting for dataset ingestion. Load one of the pre-packaged domain samples above or upload your own CSV file to start automated baseline profiling.
+                    </div>
+                </div>
             </div>
-            <div class="chart-body" id="${chartId}"></div>
-        `;
-        container.appendChild(card);
-        setTimeout(() => renderChart(chartId, result.chart_payload), 50);
-    }
 
-    // Query Plan debug
-    if (result.query_plan) {
-        const debugEl = document.createElement('details');
-        debugEl.innerHTML = `
-            <summary style="cursor:pointer; font-size:13px; color:var(--text-muted); margin-top:12px;">
-                View JSON Query Plan
-            </summary>
-            <div class="plan-debug">${JSON.stringify(result.query_plan, null, 2)}</div>
-        `;
-        container.appendChild(debugEl);
-    }
-}
+            <!-- Schema Telemetry Matrix -->
+            <div class="cockpit-panel" id="schema-panel" style="display:none;">
+                <div class="panel-header">
+                    <div class="panel-title">[INSPECTED DATASET SCHEMA MATRIX]</div>
+                    <span class="chip cyan" id="schema-count-badge">0 COLUMNS</span>
+                </div>
+                <div class="table-frame">
+                    <table class="telemetry-table" id="schema-table">
+                        <thead>
+                            <tr>
+                                <th>#</th>
+                                <th>FIELD NAME</th>
+                                <th>DATA TYPE CLASS</th>
+                                <th class="num-col">UNIQUE COUNT</th>
+                                <th class="num-col">NULL COUNT</th>
+                                <th>SAMPLE VALUES</th>
+                            </tr>
+                        </thead>
+                        <tbody id="schema-tbody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
 
-function generateSuggestions(columns) {
-    const container = document.getElementById('suggestions');
-    const samples = [
-        `What is the total ${columns.find(c => /amount|revenue|sales|price|cost|total|profit/i.test(c)) || columns[0]}?`,
-        `Top 10 by ${columns.find(c => /amount|revenue|sales|price|cost|total/i.test(c)) || columns[0]}`,
-        `How many rows are there?`,
-    ];
-    if (columns.length > 1) {
-        samples.push(`Average ${columns[0]} by ${columns[1]}`);
-    }
-    container.innerHTML = samples.map(s =>
-        `<span class="suggestion-chip" onclick="document.getElementById('query-input').value='${s}';submitQuery();">${s}</span>`
-    ).join('');
-}
+        <!-- ─────────────────────────────────────────────────────────────────
+             TAB 2: BASELINE EDA (UNIVARIATE, BIVARIATE, MULTIVARIATE)
+             ───────────────────────────────────────────────────────────────── -->
+        <section id="tab-baseline" class="tab-page">
+            <!-- 4-Column Vital KPI Grid -->
+            <div class="vital-kpi-grid" id="vital-kpi-grid">
+                <div class="kpi-card">
+                    <div class="kpi-header">
+                        <span class="kpi-label">TOTAL ROWS</span>
+                        <span class="kpi-bracket">[01]</span>
+                    </div>
+                    <div class="kpi-numeral" id="kpi-rows">—</div>
+                    <div class="kpi-subtext">INGESTED RECORD COUNT</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-header">
+                        <span class="kpi-label">TOTAL COLUMNS</span>
+                        <span class="kpi-bracket">[02]</span>
+                    </div>
+                    <div class="kpi-numeral" id="kpi-cols">—</div>
+                    <div class="kpi-subtext">DIMENSIONS & MEASURES</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-header">
+                        <span class="kpi-label">PRIMARY METRIC</span>
+                        <span class="kpi-bracket">[03]</span>
+                    </div>
+                    <div class="kpi-numeral" id="kpi-metric-val">—</div>
+                    <div class="kpi-subtext" id="kpi-metric-label">AGGREGATED SUM</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-header">
+                        <span class="kpi-label">CHARTS SYNTHESIZED</span>
+                        <span class="kpi-bracket">[04]</span>
+                    </div>
+                    <div class="kpi-numeral" id="kpi-charts-total">—</div>
+                    <div class="kpi-subtext">ACROSS 3 PROFILING TIERS</div>
+                </div>
+            </div>
 
-// ============================================================
-// Chart Rendering (Plotly)
-// ============================================================
-const PLOTLY_LAYOUT_BASE = {
-    paper_bgcolor: 'rgba(0,0,0,0)',
-    plot_bgcolor: 'rgba(0,0,0,0)',
-    font: { color: '#9898b0', family: 'Inter, sans-serif', size: 12 },
-    margin: { t: 24, r: 24, b: 48, l: 56 },
-    xaxis: { gridcolor: '#2a2a40', zerolinecolor: '#2a2a40' },
-    yaxis: { gridcolor: '#2a2a40', zerolinecolor: '#2a2a40' },
-    colorway: ['#6c63ff', '#34d399', '#fbbf24', '#f87171', '#60a5fa', '#a78bfa', '#f472b6', '#4ade80'],
-    showlegend: false,
-    autosize: true,
-};
-const PLOTLY_CONFIG = { responsive: true, displayModeBar: false };
+            <!-- Dynamic Baseline EDA Tiers Content -->
+            <div id="eda-tiers-container">
+                <div style="text-align:center; padding: 48px; font-family:var(--font-mono); color:var(--text-faint);">
+                    [NO DATASET LOADED — INGEST CSV TO GENERATE AUTOMATED BASELINE EDA]
+                </div>
+            </div>
+        </section>
 
-function renderChart(containerId, chart) {
-    const el = document.getElementById(containerId);
-    if (!el || !chart.data || chart.data.length === 0) {
-        if (el) el.innerHTML = '<div class="empty-state" style="padding:24px;"><p>No data to display</p></div>';
-        return;
-    }
+        <!-- ─────────────────────────────────────────────────────────────────
+             TAB 3: INTERACTIVE QA CONSOLE
+             ───────────────────────────────────────────────────────────────── -->
+        <section id="tab-qa" class="tab-page">
+            <div class="cockpit-panel" style="margin-bottom: 24px;">
+                <div class="panel-header">
+                    <div class="panel-title">[NATURAL LANGUAGE QUERY DISPATCHER]</div>
+                    <span class="chip blue">[WSP PRE-STEERED PARSER]</span>
+                </div>
 
-    const data = chart.data;
-    const fp = chart.field_placement || {};
-    const type = chart.chart_type;
+                <div class="qa-input-bar">
+                    <input type="text" id="qa-query-input" class="text-input" placeholder="Ask a question about the dataset (e.g. 'total revenue by category', 'top 5 products by profit')...">
+                    <button class="btn btn-primary" id="qa-submit-btn" type="button">EXECUTE [ENTER]</button>
+                    <button class="btn btn-surface" id="qa-clear-btn" type="button">CLEAR</button>
+                </div>
 
-    try {
-        switch (type) {
-            case 'BAR':
-            case 'CLUSTERED_BAR': renderBar(el, data, fp, 'h'); break;
-            case 'COLUMN':
-            case 'CLUSTERED_COLUMN': renderBar(el, data, fp, 'v'); break;
-            case 'STACKED_BAR': renderStackedBar(el, data, fp, 'h'); break;
-            case 'STACKED_COLUMN': renderStackedBar(el, data, fp, 'v'); break;
-            case 'LINE': renderLine(el, data, fp); break;
-            case 'AREA': renderArea(el, data, fp); break;
-            case 'SCATTER': renderScatter(el, data, fp); break;
-            case 'BUBBLE': renderBubble(el, data, fp); break;
-            case 'HISTOGRAM': renderHistogram(el, data, fp); break;
-            case 'PIE':
-            case 'DONUT': renderPie(el, data, fp, type === 'DONUT'); break;
-            case 'CARD':
-            case 'MULTI_ROW_CARD': renderCard(el, data, fp, chart.title); break;
-            case 'MAP': renderMap(el, data, fp); break;
-            case 'MATRIX': renderTable(el, data); break;
-            default: renderGenericBar(el, data); break;
-        }
-    } catch (e) {
-        console.warn('Chart render error:', e);
-        renderGenericBar(el, data);
-    }
-}
+                <div class="sample-presets-title">[SUGGESTED ANALYTICAL PROMPTS]</div>
+                <div class="suggestions-strip" id="qa-suggestions-strip">
+                    <span class="suggestion-chip" onclick="applySuggestion('total revenue by category')">[TOTAL REVENUE BY CATEGORY]</span>
+                    <span class="suggestion-chip" onclick="applySuggestion('top 5 products by profit')">[TOP 5 PRODUCTS BY PROFIT]</span>
+                    <span class="suggestion-chip" onclick="applySuggestion('show revenue trend over time')">[REVENUE TREND OVER TIME]</span>
+                    <span class="suggestion-chip" onclick="applySuggestion('average units by region')">[AVERAGE UNITS BY REGION]</span>
+                    <span class="suggestion-chip" onclick="applySuggestion('count of orders by product')">[ORDERS BY PRODUCT]</span>
+                    <span class="suggestion-chip" onclick="applySuggestion('total revenue in north region')">[TOTAL REVENUE IN NORTH REGION]</span>
+                </div>
+            </div>
 
-function renderBar(el, data, fp, orientation) {
-    const xCol = fp.axis_x || Object.keys(data[0])[0];
-    const yCol = fp.axis_y || Object.keys(data[0])[1] || Object.keys(data[0])[0];
-    const trace = {
-        type: 'bar',
-        orientation,
-        x: orientation === 'h' ? data.map(r => r[yCol]) : data.map(r => r[xCol]),
-        y: orientation === 'h' ? data.map(r => r[xCol]) : data.map(r => r[yCol]),
-        marker: { color: '#6c63ff', cornerradius: 4 },
-    };
-    Plotly.newPlot(el, [trace], { ...PLOTLY_LAYOUT_BASE }, PLOTLY_CONFIG);
-}
+            <!-- Results Output Cockpit -->
+            <div id="qa-results-container" class="qa-results-cockpit">
+                <div style="text-align:center; padding: 36px; font-family:var(--font-mono); color:var(--text-faint); border:1px dashed var(--border-line); border-radius:var(--radius-sm);">
+                    [AWAITING QUERY INPUT — TYPE AN ANALYTICAL QUESTION OR CLICK A SUGGESTION ABOVE]
+                </div>
+            </div>
+        </section>
 
-function renderStackedBar(el, data, fp, orientation) {
-    // Group by legend column if available
-    const xCol = fp.axis_x || Object.keys(data[0])[0];
-    const yCol = fp.axis_y || Object.keys(data[0])[1];
-    const trace = {
-        type: 'bar',
-        orientation,
-        x: data.map(r => r[xCol]),
-        y: data.map(r => r[yCol]),
-        marker: { color: '#6c63ff' },
-    };
-    Plotly.newPlot(el, [trace], { ...PLOTLY_LAYOUT_BASE, barmode: 'stack' }, PLOTLY_CONFIG);
-}
+    </main>
 
-function renderLine(el, data, fp) {
-    const xCol = fp.axis_x || Object.keys(data[0])[0];
-    const yCol = fp.axis_y || Object.keys(data[0])[1] || Object.keys(data[0])[0];
-    const trace = {
-        type: 'scatter',
-        mode: 'lines+markers',
-        x: data.map(r => r[xCol]),
-        y: data.map(r => r[yCol]),
-        line: { color: '#6c63ff', width: 2 },
-        marker: { size: 4 },
-    };
-    Plotly.newPlot(el, [trace], { ...PLOTLY_LAYOUT_BASE }, PLOTLY_CONFIG);
-}
-
-function renderArea(el, data, fp) {
-    const xCol = fp.axis_x || Object.keys(data[0])[0];
-    const yCol = fp.axis_y || Object.keys(data[0])[1];
-    const trace = {
-        type: 'scatter',
-        mode: 'lines',
-        fill: 'tozeroy',
-        x: data.map(r => r[xCol]),
-        y: data.map(r => r[yCol]),
-        line: { color: '#6c63ff' },
-        fillcolor: 'rgba(108,99,255,0.15)',
-    };
-    Plotly.newPlot(el, [trace], { ...PLOTLY_LAYOUT_BASE }, PLOTLY_CONFIG);
-}
-
-function renderScatter(el, data, fp) {
-    const xCol = fp.axis_x || Object.keys(data[0])[0];
-    const yCol = fp.axis_y || Object.keys(data[0])[1];
-    const trace = {
-        type: 'scatter',
-        mode: 'markers',
-        x: data.map(r => r[xCol]),
-        y: data.map(r => r[yCol]),
-        marker: { color: '#6c63ff', size: 7, opacity: 0.7 },
-    };
-    Plotly.newPlot(el, [trace], { ...PLOTLY_LAYOUT_BASE }, PLOTLY_CONFIG);
-}
-
-function renderBubble(el, data, fp) {
-    const xCol = fp.axis_x || Object.keys(data[0])[0];
-    const yCol = fp.axis_y || Object.keys(data[0])[1];
-    const sizeCol = fp.size || Object.keys(data[0])[2];
-    const sizes = data.map(r => Math.abs(r[sizeCol] || 10));
-    const maxS = Math.max(...sizes, 1);
-    const trace = {
-        type: 'scatter',
-        mode: 'markers',
-        x: data.map(r => r[xCol]),
-        y: data.map(r => r[yCol]),
-        marker: {
-            size: sizes.map(s => 8 + (s / maxS) * 40),
-            color: '#6c63ff',
-            opacity: 0.6,
-            line: { width: 1, color: '#8b85ff' },
-        },
-    };
-    Plotly.newPlot(el, [trace], { ...PLOTLY_LAYOUT_BASE }, PLOTLY_CONFIG);
-}
-
-function renderHistogram(el, data, fp) {
-    const col = fp.axis_x || Object.keys(data[0])[0];
-    const trace = {
-        type: 'histogram',
-        x: data.map(r => r[col]),
-        marker: { color: '#6c63ff' },
-        nbinsx: 30,
-    };
-    Plotly.newPlot(el, [trace], { ...PLOTLY_LAYOUT_BASE }, PLOTLY_CONFIG);
-}
-
-function renderPie(el, data, fp, isDonut) {
-    const labelCol = fp.legend || fp.axis_x || Object.keys(data[0])[0];
-    const valCol = fp.values || fp.axis_y || Object.keys(data[0])[1] || Object.keys(data[0])[0];
-    const trace = {
-        type: 'pie',
-        labels: data.map(r => r[labelCol]),
-        values: data.map(r => r[valCol]),
-        hole: isDonut ? 0.45 : 0,
-        marker: { colors: ['#6c63ff', '#34d399', '#fbbf24', '#f87171', '#60a5fa', '#a78bfa'] },
-        textfont: { color: '#e8e8f0' },
-    };
-    Plotly.newPlot(el, [trace], { ...PLOTLY_LAYOUT_BASE, showlegend: true }, PLOTLY_CONFIG);
-}
-
-function renderCard(el, data, fp, title) {
-    if (!data || !data.length) return;
-    const row = data[0];
-    const key = (fp && fp.values) || Object.keys(row)[0];
-    const val = row[key] !== undefined ? row[key] : Object.values(row)[0];
-    el.innerHTML = `
-        <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;min-height:220px;text-align:center;">
-            <div style="font-size:14px;text-transform:uppercase;letter-spacing:1.5px;color:#94a3b8;margin-bottom:10px;">${key}</div>
-            <div style="font-size:44px;font-weight:700;color:#6c63ff;margin-bottom:10px;font-variant-numeric:tabular-nums;">${formatKPI(val)}</div>
-            <div style="color:#64748b;font-size:13px;max-width:320px;">${title || ''}</div>
+    <!-- ═══════════════════════════════════════════════════════════════════════════
+         LOADING TERMINAL CURTAIN
+         ═══════════════════════════════════════════════════════════════════════════ -->
+    <div class="loading-curtain" id="loading-curtain">
+        <div class="loading-terminal-box">
+            <div class="loading-indicator-row">
+                <span class="loading-dot"></span>
+                <span class="loading-text" id="loading-msg">PROCESSING PROTOCOL...</span>
+            </div>
+            <div class="loading-subtext">[STANDBY FOR KERNEL EXECUTION]</div>
         </div>
-    `;
-}
+    </div>
 
-function renderMap(el, data, fp) {
-    if (!data || !data.length) return;
-    const locCol = (fp && fp.location) || Object.keys(data[0])[0];
-    const valCol = (fp && fp.color) || Object.keys(data[0])[1] || Object.keys(data[0])[0];
-    const trace = {
-        type: 'bar',
-        x: data.map(r => r[locCol]),
-        y: data.map(r => r[valCol]),
-        marker: {
-            color: '#34d399',
-            cornerradius: 4,
-        },
-    };
-    const layout = {
-        ...PLOTLY_LAYOUT_BASE,
-        xaxis: { ...PLOTLY_LAYOUT_BASE.xaxis, title: locCol },
-        yaxis: { ...PLOTLY_LAYOUT_BASE.yaxis, title: valCol },
-    };
-    Plotly.newPlot(el, [trace], layout, PLOTLY_CONFIG);
-}
+    <!-- ═══════════════════════════════════════════════════════════════════════════
+         APPLICATION JAVASCRIPT LOGIC
+         ═══════════════════════════════════════════════════════════════════════════ -->
+    <script>
+        // State variables
+        let activeTab = 'tab-ingest';
+        let isDatasetLoaded = false;
+        let cachedSchema = null;
+        let cachedBaseline = null;
 
-function renderTable(el, data) {
-    if (!data.length) return;
-    const cols = Object.keys(data[0]);
-    let html = '<div style="overflow-x:auto;max-height:400px;overflow-y:auto;"><table class="pivot-table"><thead><tr>';
-    cols.forEach(c => html += `<th>${c}</th>`);
-    html += '</tr></thead><tbody>';
-    data.slice(0, 100).forEach(row => {
-        html += '<tr>';
-        cols.forEach(c => html += `<td>${row[c] != null ? row[c] : ''}</td>`);
-        html += '</tr>';
-    });
-    html += '</tbody></table></div>';
-    el.innerHTML = html;
-}
+        // Base Plotly Layout Tokens
+        const COCKPIT_PLOTLY_LAYOUT = {
+            paper_bgcolor: 'transparent',
+            plot_bgcolor: 'transparent',
+            font: { color: '#9c9992', family: 'JetBrains Mono, monospace', size: 11 },
+            margin: { t: 28, r: 20, b: 48, l: 56 },
+            xaxis: {
+                gridcolor: '#272930',
+                zerolinecolor: '#272930',
+                linecolor: '#272930',
+                tickfont: { color: '#9c9992', size: 10, family: 'JetBrains Mono, monospace' }
+            },
+            yaxis: {
+                gridcolor: '#272930',
+                zerolinecolor: '#272930',
+                linecolor: '#272930',
+                tickfont: { color: '#9c9992', size: 10, family: 'JetBrains Mono, monospace' }
+            },
+            colorway: ['#4285f4', '#4cc9f0', '#4ade80', '#ffb020', '#ff6b4a', '#a78bfa', '#f84464', '#fbbc04'],
+            showlegend: false,
+            autosize: true,
+        };
 
-function renderGenericBar(el, data) {
-    if (!data.length) return;
-    const keys = Object.keys(data[0]);
-    if (keys.length < 2) { renderTable(el, data); return; }
-    const trace = {
-        type: 'bar',
-        x: data.map(r => r[keys[0]]),
-        y: data.map(r => r[keys[1]]),
-        marker: { color: '#6c63ff', cornerradius: 4 },
-    };
-    Plotly.newPlot(el, [trace], { ...PLOTLY_LAYOUT_BASE }, PLOTLY_CONFIG);
-}
+        const COCKPIT_PLOTLY_CONFIG = { responsive: true, displayModeBar: false };
 
-// ============================================================
-// Utilities
-// ============================================================
-function formatKPI(val) {
-    if (val == null) return 'N/A';
-    const n = Number(val);
-    if (isNaN(n)) return String(val);
-    if (Math.abs(n) >= 1e9) return (n / 1e9).toFixed(2) + 'B';
-    if (Math.abs(n) >= 1e6) return (n / 1e6).toFixed(2) + 'M';
-    if (Math.abs(n) >= 1e3) return (n / 1e3).toFixed(1) + 'K';
-    if (Number.isInteger(n)) return n.toLocaleString();
-    return n.toFixed(2);
-}
+        // ─────────────────────────────────────────────────────────────────
+        // Navigation & Hotkeys
+        // ─────────────────────────────────────────────────────────────────
+        function switchTab(tabId) {
+            activeTab = tabId;
+            document.querySelectorAll('.tab-page').forEach(page => page.classList.remove('active'));
+            document.querySelectorAll('.nav-tab-btn').forEach(btn => {
+                const isActive = btn.getAttribute('data-tab') === tabId;
+                btn.classList.toggle('active', isActive);
+                btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+            });
+            const targetPage = document.getElementById(tabId);
+            if (targetPage) targetPage.classList.add('active');
+        }
 
-function showLoading(text) {
-    document.getElementById('loading-text').textContent = text || 'Processing...';
-    document.getElementById('loading').classList.remove('hidden');
-}
+        document.querySelectorAll('.nav-tab-btn').forEach(btn => {
+            btn.addEventListener('click', () => switchTab(btn.getAttribute('data-tab')));
+        });
 
-function hideLoading() {
-    document.getElementById('loading').classList.add('hidden');
-}
-</script>
+        // Keyboard hotkeys [1], [2], [3]
+        window.addEventListener('keydown', e => {
+            if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+            if (e.key === '1') switchTab('tab-ingest');
+            if (e.key === '2') switchTab('tab-baseline');
+            if (e.key === '3') switchTab('tab-qa');
+        });
+
+        // ─────────────────────────────────────────────────────────────────
+        // Loading Curtain Controls
+        // ─────────────────────────────────────────────────────────────────
+        function showLoading(msg) {
+            document.getElementById('loading-msg').textContent = msg || 'PROCESSING PROTOCOL...';
+            document.getElementById('loading-curtain').classList.add('active');
+        }
+
+        function hideLoading() {
+            document.getElementById('loading-curtain').classList.remove('active');
+        }
+
+        // ─────────────────────────────────────────────────────────────────
+        // Ingestion & File Handling
+        // ─────────────────────────────────────────────────────────────────
+        const dropzone = document.getElementById('upload-dropzone');
+        const fileInput = document.getElementById('csv-file-input');
+        const browseBtn = document.getElementById('browse-btn');
+
+        browseBtn.addEventListener('click', () => fileInput.click());
+        fileInput.addEventListener('change', e => {
+            if (e.target.files.length) uploadFile(e.target.files[0]);
+        });
+
+        dropzone.addEventListener('dragover', e => {
+            e.preventDefault();
+            dropzone.classList.add('dragover');
+        });
+
+        dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
+        dropzone.addEventListener('drop', e => {
+            e.preventDefault();
+            dropzone.classList.remove('dragover');
+            if (e.dataTransfer.files.length) uploadFile(e.dataTransfer.files[0]);
+        });
+
+        async function uploadFile(file) {
+            if (!file || !file.name.endsWith('.csv')) {
+                alert('Invalid format. Please supply a valid .csv file.');
+                return;
+            }
+            showLoading(`INGESTING ${file.name.toUpperCase()}...`);
+            const formData = new FormData();
+            formData.append('file', file);
+
+            try {
+                const res = await fetch('/api/upload', { method: 'POST', body: formData });
+                if (!res.ok) {
+                    const err = await res.json();
+                    throw new Error(err.detail || 'Upload failed');
+                }
+                const data = await res.json();
+                handleDatasetLoaded(data);
+            } catch (err) {
+                hideLoading();
+                alert('Ingestion error: ' + err.message);
+            }
+        }
+
+        async function loadSampleDataset(sampleId) {
+            showLoading(`SYNTHESIZING WEIGHT-SPACE FOR [${sampleId.toUpperCase()}]...`);
+            try {
+                const res = await fetch(`/api/sample/${sampleId}`, { method: 'POST' });
+                if (!res.ok) {
+                    const err = await res.json();
+                    throw new Error(err.detail || 'Failed to load sample dataset');
+                }
+                const data = await res.json();
+                handleDatasetLoaded(data);
+            } catch (err) {
+                hideLoading();
+                alert('Sample loading error: ' + err.message);
+            }
+        }
+
+        async function handleDatasetLoaded(data) {
+            isDatasetLoaded = true;
+
+            // Update Top Bar Tag
+            document.getElementById('active-dataset-tag').textContent = `[${data.filename.toUpperCase()} · ${data.rows}R × ${data.columns}C]`;
+            document.getElementById('buffer-badge').textContent = '[BUFFER ACTIVE]';
+            document.getElementById('buffer-badge').className = 'chip green';
+
+            // Update Telemetry Buffer Text
+            document.getElementById('telemetry-buffer-content').innerHTML = `
+                <div><span style="color:var(--text-faint);">DATASET:</span> <strong style="color:var(--text-bright);">${data.filename}</strong></div>
+                <div><span style="color:var(--text-faint);">DIMENSIONS:</span> ${data.rows.toLocaleString()} rows × ${data.columns} columns</div>
+                <div><span style="color:var(--text-faint);">FIELDS:</span> ${data.column_names.join(', ')}</div>
+                <div style="margin-top:8px; color:var(--accent-green);">[WEIGHT-SPACE PROGRAMMING COMPLETED — DOMAIN TENSORS INJECTED]</div>
+            `;
+
+            // Fetch Schema & Baseline EDA in parallel
+            await Promise.all([fetchSchemaMatrix(), fetchBaselineEDA()]);
+
+            hideLoading();
+            // Automatically switch to Baseline EDA view
+            switchTab('tab-baseline');
+        }
+
+        // ─────────────────────────────────────────────────────────────────
+        // Schema Telemetry Matrix
+        // ─────────────────────────────────────────────────────────────────
+        async function fetchSchemaMatrix() {
+            try {
+                const res = await fetch('/api/schema');
+                if (!res.ok) return;
+                const schema = await res.json();
+                cachedSchema = schema;
+
+                document.getElementById('schema-panel').style.display = 'block';
+                document.getElementById('schema-count-badge').textContent = `${schema.column_count} COLUMNS`;
+
+                const tbody = document.getElementById('schema-tbody');
+                tbody.innerHTML = '';
+
+                schema.columns.forEach((col, idx) => {
+                    const tr = document.createElement('tr');
+                    const badgeClass = col.dtype_class === 'NUMERIC' ? 'type-numeric' :
+                                       col.dtype_class === 'DATE' ? 'type-date' :
+                                       col.dtype_class === 'GEO' ? 'type-geo' : 'type-text';
+
+                    tr.innerHTML = `
+                        <td style="color:var(--text-faint);">${String(idx + 1).padStart(2, '0')}</td>
+                        <td><strong style="color:var(--text-bright);">${col.name}</strong></td>
+                        <td><span class="type-badge ${badgeClass}">${col.dtype_class}</span></td>
+                        <td class="num-col">${col.unique_count.toLocaleString()}</td>
+                        <td class="num-col" style="${col.null_count > 0 ? 'color:var(--accent-coral);' : 'color:var(--text-faint);'}">${col.null_count}</td>
+                        <td style="color:var(--text-muted); font-size:0.72rem;">${col.sample_values.slice(0, 3).map(v => JSON.stringify(v)).join(', ')}</td>
+                    `;
+                    tbody.appendChild(tr);
+                });
+
+                // Update QA Suggestions
+                updateQASuggestions(schema.columns);
+            } catch (err) {
+                console.warn('Schema fetch error:', err);
+            }
+        }
+
+        // ─────────────────────────────────────────────────────────────────
+        // Baseline EDA
+        // ─────────────────────────────────────────────────────────────────
+        async function fetchBaselineEDA() {
+            try {
+                const res = await fetch('/api/baseline-eda');
+                if (!res.ok) return;
+                const eda = await res.json();
+                cachedBaseline = eda;
+
+                // Update Vital KPI Grid
+                document.getElementById('kpi-rows').textContent = eda.row_count.toLocaleString();
+                document.getElementById('kpi-cols').textContent = eda.column_count;
+
+                const totalCharts = (eda.univariate?.length || 0) + (eda.bivariate?.length || 0) + (eda.multivariate?.length || 0);
+                document.getElementById('kpi-charts-total').textContent = totalCharts;
+
+                // First numeric KPI
+                const firstCard = (eda.univariate || []).find(c => c.chart_type === 'CARD' && c.data && c.data.length > 0);
+                if (firstCard) {
+                    const row = firstCard.data[0];
+                    const key = Object.keys(row)[0];
+                    const val = row[key];
+                    document.getElementById('kpi-metric-val').textContent = formatMetric(val);
+                    document.getElementById('kpi-metric-label').textContent = key.toUpperCase();
+                } else {
+                    document.getElementById('kpi-metric-val').textContent = 'SYNTHESIZED';
+                    document.getElementById('kpi-metric-label').textContent = 'EDA PROFILER';
+                }
+
+                // Render EDA Tiers
+                renderEDATiers(eda);
+            } catch (err) {
+                console.warn('Baseline EDA fetch error:', err);
+            }
+        }
+
+        function renderEDATiers(eda) {
+            const container = document.getElementById('eda-tiers-container');
+            container.innerHTML = '';
+
+            const tiers = [
+                { key: 'univariate', title: 'TIER 1: UNIVARIATE PROFILING', items: eda.univariate || [] },
+                { key: 'bivariate', title: 'TIER 2: BIVARIATE RELATIONSHIPS', items: eda.bivariate || [] },
+                { key: 'multivariate', title: 'TIER 3: MULTIVARIATE CORRELATIONS', items: eda.multivariate || [] },
+            ];
+
+            tiers.forEach((tier, tierIdx) => {
+                const charts = tier.items.filter(c => c.chart_type !== 'CARD' && c.chart_type !== 'MULTI_ROW_CARD');
+                if (!charts.length) return;
+
+                const section = document.createElement('div');
+                section.className = 'tier-section';
+                section.innerHTML = `
+                    <div class="tier-header">
+                        <div class="tier-title-wrap">
+                            <span class="tier-title">${tier.title}</span>
+                            <span class="tier-counter">${charts.length} VISUALS</span>
+                        </div>
+                        <span class="chip">[SOP TIER ${tierIdx + 1}]</span>
+                    </div>
+                    <div class="chart-grid" id="tier-grid-${tier.key}"></div>
+                `;
+                container.appendChild(section);
+
+                const grid = section.querySelector(`#tier-grid-${tier.key}`);
+                charts.forEach((chart, cIdx) => {
+                    const card = document.createElement('div');
+                    card.className = 'chart-card';
+                    const canvasId = `canvas-${tier.key}-${cIdx}`;
+
+                    card.innerHTML = `
+                        <div class="chart-card-header">
+                            <span class="chart-card-title">${chart.title || 'Chart Visual'}</span>
+                            <span class="chart-type-tag">[${chart.chart_type}]</span>
+                        </div>
+                        <div class="chart-canvas" id="${canvasId}"></div>
+                        ${chart.summary_text ? `<div class="chart-summary-bar">${chart.summary_text}</div>` : ''}
+                    `;
+                    grid.appendChild(card);
+
+                    setTimeout(() => renderPlotlyChart(canvasId, chart), 40 * cIdx);
+                });
+            });
+        }
+
+        // ─────────────────────────────────────────────────────────────────
+        // Interactive Natural Language QA
+        // ─────────────────────────────────────────────────────────────────
+        const qaInput = document.getElementById('qa-query-input');
+        const qaSubmitBtn = document.getElementById('qa-submit-btn');
+        const qaClearBtn = document.getElementById('qa-clear-btn');
+
+        qaSubmitBtn.addEventListener('click', executeNLQuery);
+        qaInput.addEventListener('keydown', e => {
+            if (e.key === 'Enter') executeNLQuery();
+        });
+        qaClearBtn.addEventListener('click', () => {
+            qaInput.value = '';
+            document.getElementById('qa-results-container').innerHTML = `
+                <div style="text-align:center; padding: 36px; font-family:var(--font-mono); color:var(--text-faint); border:1px dashed var(--border-line); border-radius:var(--radius-sm);">
+                    [AWAITING QUERY INPUT — TYPE AN ANALYTICAL QUESTION OR CLICK A SUGGESTION ABOVE]
+                </div>
+            `;
+        });
+
+        function applySuggestion(queryText) {
+            qaInput.value = queryText;
+            executeNLQuery();
+        }
+
+        function updateQASuggestions(columns) {
+            const strip = document.getElementById('qa-suggestions-strip');
+            const numericCol = columns.find(c => c.dtype_class === 'NUMERIC')?.name || 'Revenue';
+            const catCol = columns.find(c => c.dtype_class === 'TEXT' || c.dtype_class === 'GEO')?.name || 'Category';
+
+            strip.innerHTML = `
+                <span class="suggestion-chip" onclick="applySuggestion('total ${numericCol.toLowerCase()} by ${catCol.toLowerCase()}')">[TOTAL ${numericCol.toUpperCase()} BY ${catCol.toUpperCase()}]</span>
+                <span class="suggestion-chip" onclick="applySuggestion('top 5 by ${numericCol.toLowerCase()}')">[TOP 5 BY ${numericCol.toUpperCase()}]</span>
+                <span class="suggestion-chip" onclick="applySuggestion('show ${numericCol.toLowerCase()} trend over time')">[${numericCol.toUpperCase()} TREND OVER TIME]</span>
+                <span class="suggestion-chip" onclick="applySuggestion('average ${numericCol.toLowerCase()}')">[AVERAGE ${numericCol.toUpperCase()}]</span>
+                <span class="suggestion-chip" onclick="applySuggestion('count of records by ${catCol.toLowerCase()}')">[RECORDS BY ${catCol.toUpperCase()}]</span>
+            `;
+        }
+
+        async function executeNLQuery() {
+            const question = qaInput.value.trim();
+            if (!question) return;
+
+            qaSubmitBtn.disabled = true;
+            qaSubmitBtn.textContent = 'DISPATCHING...';
+            const startTime = performance.now();
+
+            try {
+                const res = await fetch('/api/query', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ question })
+                });
+
+                if (!res.ok) {
+                    const err = await res.json();
+                    throw new Error(err.detail || 'Execution failure');
+                }
+
+                const result = await res.json();
+                const latency = Math.round(performance.now() - startTime);
+                renderQAResult(result, question, latency);
+            } catch (err) {
+                document.getElementById('qa-results-container').innerHTML = `
+                    <div class="grounded-answer-box" style="border-left-color:var(--accent-red); background:rgba(234,67,53,0.06); border-color:rgba(234,67,53,0.3);">
+                        <div class="grounded-answer-tag" style="color:var(--accent-red);">[QUERY PARSING / EXECUTION ERROR]</div>
+                        <div>${err.message}</div>
+                    </div>
+                `;
+            } finally {
+                qaSubmitBtn.disabled = false;
+                qaSubmitBtn.textContent = 'EXECUTE [ENTER]';
+            }
+        }
+
+        function renderQAResult(res, question, latency) {
+            const container = document.getElementById('qa-results-container');
+            container.innerHTML = '';
+
+            // 1. Grounded Answer Callout
+            const answerBox = document.createElement('div');
+            answerBox.className = 'grounded-answer-box';
+            answerBox.innerHTML = `
+                <div class="grounded-answer-tag">[GROUNDED 1-2 LINE RESULT SUMMARY]</div>
+                <div>${res.summary}</div>
+            `;
+            container.appendChild(answerBox);
+
+            // 2. Execution Telemetry Strip
+            const metaBar = document.createElement('div');
+            metaBar.className = 'telemetry-meta-bar';
+            metaBar.innerHTML = `
+                <span class="meta-pill">INTENT: <strong>[${res.intent.toUpperCase()}]</strong></span>
+                <span style="color:var(--border-line);">|</span>
+                <span class="meta-pill">VISUAL: <strong>[${res.chart_payload?.chart_type || 'CARD'}]</strong></span>
+                <span style="color:var(--border-line);">|</span>
+                <span class="meta-pill">ROWS PROCESSED: <strong>${res.chart_payload?.data?.length || 0}</strong></span>
+                <span style="color:var(--border-line);">|</span>
+                <span class="meta-pill">LATENCY: <strong>${latency}ms</strong></span>
+                <span style="color:var(--border-line);">|</span>
+                <span class="meta-pill" style="color:var(--accent-green);">STATUS: <strong>[0 CODE-INJECTION]</strong></span>
+            `;
+            container.appendChild(metaBar);
+
+            // 3. Visual Render Frame
+            if (res.chart_payload && res.chart_payload.data && res.chart_payload.data.length > 0) {
+                const card = document.createElement('div');
+                card.className = 'chart-card';
+                const canvasId = 'qa-canvas-' + Date.now();
+
+                card.innerHTML = `
+                    <div class="chart-card-header">
+                        <span class="chart-card-title">${question}</span>
+                        <span class="chart-type-tag">[${res.chart_payload.chart_type}]</span>
+                    </div>
+                    <div class="chart-canvas" id="${canvasId}"></div>
+                `;
+                container.appendChild(card);
+                setTimeout(() => renderPlotlyChart(canvasId, res.chart_payload), 50);
+            }
+
+            // 4. Structured JSON Query Plan Terminal
+            if (res.query_plan) {
+                const terminal = document.createElement('div');
+                terminal.className = 'plan-terminal';
+                terminal.innerHTML = `
+                    <div class="terminal-header">
+                        <span>[STRUCTURED JSON QUERY PLAN (IR)]</span>
+                        <span style="color:var(--accent-cyan);">DETERMINISTIC WHITELIST MAP</span>
+                    </div>
+                    <pre class="terminal-code">${JSON.stringify(res.query_plan, null, 2)}</pre>
+                `;
+                container.appendChild(terminal);
+            }
+        }
+
+        // ─────────────────────────────────────────────────────────────────
+        // Plotly Visualization Engine
+        // ─────────────────────────────────────────────────────────────────
+        function renderPlotlyChart(containerId, chart) {
+            const el = document.getElementById(containerId);
+            if (!el || !chart.data || !chart.data.length) return;
+
+            const data = chart.data;
+            const fp = chart.field_placement || {};
+            const type = chart.chart_type;
+
+            try {
+                switch (type) {
+                    case 'BAR':
+                    case 'CLUSTERED_BAR': renderBar(el, data, fp, 'h'); break;
+                    case 'COLUMN':
+                    case 'CLUSTERED_COLUMN': renderBar(el, data, fp, 'v'); break;
+                    case 'LINE': renderLine(el, data, fp); break;
+                    case 'AREA': renderArea(el, data, fp); break;
+                    case 'SCATTER': renderScatter(el, data, fp); break;
+                    case 'BUBBLE': renderBubble(el, data, fp); break;
+                    case 'HISTOGRAM': renderHistogram(el, data, fp); break;
+                    case 'PIE':
+                    case 'DONUT': renderPie(el, data, fp, type === 'DONUT'); break;
+                    case 'CARD':
+                    case 'MULTI_ROW_CARD': renderKPIBlock(el, data, fp, chart.title); break;
+                    case 'MAP': renderMap(el, data, fp); break;
+                    case 'MATRIX': renderTable(el, data); break;
+                    default: renderGenericBar(el, data, fp); break;
+                }
+            } catch (err) {
+                console.warn('Plotly render error:', err);
+                renderTable(el, data);
+            }
+        }
+
+        function renderBar(el, data, fp, orientation) {
+            const xCol = fp.axis_x || Object.keys(data[0])[0];
+            const yCol = fp.axis_y || Object.keys(data[0])[1] || Object.keys(data[0])[0];
+            const trace = {
+                type: 'bar',
+                orientation,
+                x: orientation === 'h' ? data.map(r => r[yCol]) : data.map(r => r[xCol]),
+                y: orientation === 'h' ? data.map(r => r[xCol]) : data.map(r => r[yCol]),
+                marker: { color: '#4285f4' },
+            };
+            Plotly.newPlot(el, [trace], COCKPIT_PLOTLY_LAYOUT, COCKPIT_PLOTLY_CONFIG);
+        }
+
+        function renderLine(el, data, fp) {
+            const xCol = fp.axis_x || Object.keys(data[0])[0];
+            const yCol = fp.axis_y || Object.keys(data[0])[1] || Object.keys(data[0])[0];
+            const trace = {
+                type: 'scatter',
+                mode: 'lines+markers',
+                x: data.map(r => r[xCol]),
+                y: data.map(r => r[yCol]),
+                line: { color: '#4cc9f0', width: 2 },
+                marker: { size: 5, color: '#4cc9f0' },
+            };
+            Plotly.newPlot(el, [trace], COCKPIT_PLOTLY_LAYOUT, COCKPIT_PLOTLY_CONFIG);
+        }
+
+        function renderArea(el, data, fp) {
+            const xCol = fp.axis_x || Object.keys(data[0])[0];
+            const yCol = fp.axis_y || Object.keys(data[0])[1] || Object.keys(data[0])[0];
+            const trace = {
+                type: 'scatter',
+                mode: 'lines',
+                fill: 'tozeroy',
+                x: data.map(r => r[xCol]),
+                y: data.map(r => r[yCol]),
+                line: { color: '#a78bfa' },
+                fillcolor: 'rgba(167, 139, 250, 0.15)',
+            };
+            Plotly.newPlot(el, [trace], COCKPIT_PLOTLY_LAYOUT, COCKPIT_PLOTLY_CONFIG);
+        }
+
+        function renderScatter(el, data, fp) {
+            const xCol = fp.axis_x || Object.keys(data[0])[0];
+            const yCol = fp.axis_y || Object.keys(data[0])[1];
+            const trace = {
+                type: 'scatter',
+                mode: 'markers',
+                x: data.map(r => r[xCol]),
+                y: data.map(r => r[yCol]),
+                marker: { color: '#ff6b4a', size: 7, opacity: 0.8 },
+            };
+            Plotly.newPlot(el, [trace], COCKPIT_PLOTLY_LAYOUT, COCKPIT_PLOTLY_CONFIG);
+        }
+
+        function renderBubble(el, data, fp) {
+            const xCol = fp.axis_x || Object.keys(data[0])[0];
+            const yCol = fp.axis_y || Object.keys(data[0])[1];
+            const sizeCol = fp.size || Object.keys(data[0])[2] || yCol;
+            const sizes = data.map(r => Math.abs(r[sizeCol] || 10));
+            const maxS = Math.max(...sizes, 1);
+            const trace = {
+                type: 'scatter',
+                mode: 'markers',
+                x: data.map(r => r[xCol]),
+                y: data.map(r => r[yCol]),
+                marker: {
+                    size: sizes.map(s => 6 + (s / maxS) * 36),
+                    color: '#4cc9f0',
+                    opacity: 0.7,
+                    line: { width: 1, color: '#ffffff' }
+                },
+            };
+            Plotly.newPlot(el, [trace], COCKPIT_PLOTLY_LAYOUT, COCKPIT_PLOTLY_CONFIG);
+        }
+
+        function renderHistogram(el, data, fp) {
+            const col = fp.axis_x || Object.keys(data[0])[0];
+            const trace = {
+                type: 'histogram',
+                x: data.map(r => r[col]),
+                marker: { color: '#ffb020' },
+                nbinsx: 25,
+            };
+            Plotly.newPlot(el, [trace], COCKPIT_PLOTLY_LAYOUT, COCKPIT_PLOTLY_CONFIG);
+        }
+
+        function renderPie(el, data, fp, isDonut) {
+            const labelCol = fp.legend || fp.axis_x || Object.keys(data[0])[0];
+            const valCol = fp.values || fp.axis_y || Object.keys(data[0])[1] || Object.keys(data[0])[0];
+            const trace = {
+                type: 'pie',
+                labels: data.map(r => r[labelCol]),
+                values: data.map(r => r[valCol]),
+                hole: isDonut ? 0.48 : 0,
+                marker: { colors: ['#4285f4', '#4cc9f0', '#4ade80', '#ffb020', '#ff6b4a', '#a78bfa', '#f84464'] },
+                textfont: { color: '#f3efe6', family: 'JetBrains Mono, monospace' },
+            };
+            Plotly.newPlot(el, [trace], { ...COCKPIT_PLOTLY_LAYOUT, showlegend: true }, COCKPIT_PLOTLY_CONFIG);
+        }
+
+        function renderKPIBlock(el, data, fp, title) {
+            const row = data[0];
+            const key = (fp && fp.values) || Object.keys(row)[0];
+            const val = row[key] !== undefined ? row[key] : Object.values(row)[0];
+            el.innerHTML = `
+                <div style="display:flex; flex-direction:column; align-items:center; justify-content:center; height:100%; min-height:220px; text-align:center;">
+                    <div style="font-family:var(--font-mono); font-size:0.75rem; letter-spacing:0.12em; text-transform:uppercase; color:var(--text-muted); margin-bottom:8px;">${key}</div>
+                    <div style="font-family:var(--font-mono); font-size:3.2rem; font-weight:700; color:var(--accent-green); line-height:1; font-variant-numeric:tabular-nums; margin-bottom:8px;">${formatMetric(val)}</div>
+                    <div style="font-family:var(--font-mono); font-size:0.75rem; color:var(--text-faint);">${title || 'KPI METRIC'}</div>
+                </div>
+            `;
+        }
+
+        function renderMap(el, data, fp) {
+            const locCol = (fp && fp.location) || Object.keys(data[0])[0];
+            const valCol = (fp && fp.color) || Object.keys(data[0])[1] || Object.keys(data[0])[0];
+            const trace = {
+                type: 'bar',
+                x: data.map(r => r[locCol]),
+                y: data.map(r => r[valCol]),
+                marker: { color: '#4ade80' },
+            };
+            Plotly.newPlot(el, [trace], COCKPIT_PLOTLY_LAYOUT, COCKPIT_PLOTLY_CONFIG);
+        }
+
+        function renderTable(el, data) {
+            const cols = Object.keys(data[0]);
+            let html = '<div class="table-frame" style="max-height:300px;"><table class="telemetry-table"><thead><tr>';
+            cols.forEach(c => html += `<th>${c.toUpperCase()}</th>`);
+            html += '</tr></thead><tbody>';
+            data.slice(0, 100).forEach(row => {
+                html += '<tr>';
+                cols.forEach(c => {
+                    const val = row[c];
+                    const isNum = typeof val === 'number';
+                    html += `<td class="${isNum ? 'num-col' : ''}">${val != null ? val : ''}</td>`;
+                });
+                html += '</tr>';
+            });
+            html += '</tbody></table></div>';
+            el.innerHTML = html;
+        }
+
+        function renderGenericBar(el, data, fp) {
+            const keys = Object.keys(data[0]);
+            if (keys.length < 2) { renderTable(el, data); return; }
+            const trace = {
+                type: 'bar',
+                x: data.map(r => r[keys[0]]),
+                y: data.map(r => r[keys[1]]),
+                marker: { color: '#4285f4' },
+            };
+            Plotly.newPlot(el, [trace], COCKPIT_PLOTLY_LAYOUT, COCKPIT_PLOTLY_CONFIG);
+        }
+
+        function formatMetric(val) {
+            if (val == null) return 'N/A';
+            const n = Number(val);
+            if (isNaN(n)) return String(val);
+            if (Math.abs(n) >= 1e9) return (n / 1e9).toFixed(2) + 'B';
+            if (Math.abs(n) >= 1e6) return (n / 1e6).toFixed(2) + 'M';
+            if (Math.abs(n) >= 1e3) return (n / 1e3).toFixed(1) + 'K';
+            if (Number.isInteger(n)) return n.toLocaleString();
+            return n.toFixed(2);
+        }
+
+        // Check health on boot
+        async function checkServerHealth() {
+            try {
+                const res = await fetch('/health');
+                const h = await res.json();
+                if (h.dataset_loaded) {
+                    handleDatasetLoaded({
+                        filename: h.dataset_name,
+                        rows: h.row_count,
+                        columns: h.column_count,
+                        column_names: []
+                    });
+                }
+            } catch (err) {
+                console.warn('Health check warning:', err);
+            }
+        }
+        checkServerHealth();
+    </script>
 </body>
 </html>
-
