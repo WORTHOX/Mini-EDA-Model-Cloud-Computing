@@ -89,6 +89,14 @@ class SchemaContext:
     categorical_columns: List[str] = field(default_factory=list)
     date_columns: List[str] = field(default_factory=list)
     geo_columns: List[str] = field(default_factory=list)
+    # WSP v2 additions ──────────────────────────────────────────────────────
+    # Reverse index: lowercase categorical value → owning column name.
+    # e.g. {"m": "Sex", "f": "Sex", "male": "Sex", "summer": "Season"}
+    # Built from ALL unique categorical values (not just top-5 samples).
+    value_to_column_map: Dict[str, str] = field(default_factory=dict)
+    # Human-language synonyms for column names, keyed by canonical column name.
+    # e.g. {"Sex": {"gender", "sex"}, "Host_Country": {"country", "nation"}}
+    semantic_column_synonyms: Dict[str, Set[str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -146,6 +154,70 @@ _GEO_KEYWORDS: Set[str] = {
     "zip", "zipcode", "zip_code", "postal", "postal_code",
     "latitude", "lat", "longitude", "lon", "lng", "location",
     "address", "geo", "territory", "district", "area",
+}
+
+# ---------------------------------------------------------------------------
+# Human-language semantic synonyms for common column concepts.
+# These are injected into ``SchemaContext.semantic_column_synonyms`` to bridge
+# the gap between how users SPEAK ("gender", "male") and how data is STORED
+# ("Sex", "M"/"F").  This is the WSP equivalent of injecting prior knowledge
+# as pretrained embedding weights.
+# ---------------------------------------------------------------------------
+_SEMANTIC_SYNONYMS: Dict[str, List[str]] = {
+    # Gender / sex
+    "sex":    ["gender", "sex", "male female", "males females"],
+    "gender": ["sex", "gender"],
+    # Country / nation
+    "country":      ["nation", "countries", "country name"],
+    "host_country": ["nation", "country", "countries", "host nation"],
+    "nationality":  ["nation", "country", "citizenship"],
+    # City
+    "city":      ["town", "cities", "metro", "municipality"],
+    "host_city": ["venue city", "city", "host city"],
+    # Sport / event
+    "sport":  ["sports", "discipline", "game", "athletics"],
+    "event":  ["events", "race", "match", "competition", "category"],
+    # Team / club
+    "team":   ["club", "nation", "squad", "country"],
+    # Season
+    "season": ["olympic season", "summer winter"],
+    # Medal
+    "medal":        ["award", "podium", "prize", "trophy"],
+    "medal_binary": ["won medal", "medalist", "podium finish"],
+    # Economic indicators
+    "gdp_per_capita_constant_lcu_value": ["gdp", "gdp per capita", "economic output"],
+    "cereal_yield_kg_per_hectare_value": ["cereal yield", "crop yield", "food production"],
+    # Time / year
+    "year": ["years", "edition", "olympic year", "time", "date"],
+    # Physical
+    "age":    ["years old", "age group"],
+    "height": ["tall", "height cm"],
+    "weight": ["heavy", "weight kg", "mass"],
+    # Binary flags
+    "representing_host": ["host country athlete", "home athlete"],
+}
+
+# Mapping of common VALUE synonyms → canonical values stored in the column.
+# "male" → "M", "female" → "F" etc.
+_VALUE_SYNONYMS: Dict[str, str] = {
+    # Sex column values
+    "male":   "M",
+    "men":    "M",
+    "man":    "M",
+    "boy":    "M",
+    "female": "F",
+    "women":  "F",
+    "woman":  "F",
+    "girl":   "F",
+    # Season
+    "summer olympics": "Summer",
+    "winter olympics": "Winter",
+    # Medal
+    "gold":   "1",
+    "silver": "2",
+    "bronze": "3",
+    "no medal": "0",
+    "none":   "0",
 }
 
 
@@ -394,6 +466,44 @@ class WeightSpaceProgrammer:
                 if patterns:
                     ctx.detected_patterns[col] = patterns
 
+        # ── WSP v2: Build value_to_column_map ────────────────────────────
+        # For every categorical column with low-to-medium cardinality (≤ 200
+        # unique values), index ALL unique lowercase string values → column.
+        # This lets the parser reverse-lookup "male" → Sex, "summer" → Season.
+        # Cardinality guard: skip free-text columns (names, event strings, etc.)
+        for col in ctx.categorical_columns:
+            card = ctx.cardinalities.get(col, 0)
+            if card > 200:
+                continue  # Too many values → free-text; skip to avoid false hits
+            series = df[col]
+            unique_vals = series.dropna().unique()
+            for val in unique_vals:
+                sv = str(val).strip().lower()
+                if len(sv) >= 1:
+                    # Longer/more specific values win; don't overwrite with blanks
+                    if sv not in ctx.value_to_column_map:
+                        ctx.value_to_column_map[sv] = col
+                    # Also index user-facing synonyms for known values
+                    for syn, canonical in _VALUE_SYNONYMS.items():
+                        if sv == canonical.lower():
+                            ctx.value_to_column_map.setdefault(syn, col)
+
+        # ── WSP v2: Build semantic_column_synonyms ────────────────────────
+        # Match column names (and their base tokens) against the static synonym
+        # dictionary above, then store per-column synonym sets.
+        for col in ctx.column_names:
+            col_lower = col.lower()
+            synonyms: Set[str] = set()
+            # Direct lookup by exact column name (lower-cased)
+            if col_lower in _SEMANTIC_SYNONYMS:
+                synonyms.update(_SEMANTIC_SYNONYMS[col_lower])
+            # Also check individual underscore tokens
+            for token in col_lower.split("_"):
+                if len(token) > 2 and token in _SEMANTIC_SYNONYMS:
+                    synonyms.update(_SEMANTIC_SYNONYMS[token])
+            if synonyms:
+                ctx.semantic_column_synonyms[col] = synonyms
+
         return ctx
 
     # ------------------------------------------------------------------ #
@@ -466,6 +576,9 @@ class WeightSpaceProgrammer:
                 schema_context.row_count,
             )
             aliases = _generate_aliases(col)
+            # Inject semantic synonyms from WSP v2 synonym table into aliases
+            for syn in schema_context.semantic_column_synonyms.get(col, set()):
+                aliases.add(syn.lower())
 
             weights.column_embeddings[col] = {
                 "aliases": aliases,

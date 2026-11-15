@@ -181,6 +181,8 @@ class NLQueryParser:
                 self._alias_map[alias.lower()] = col
             # Also map the canonical name itself.
             self._alias_map[col.lower()] = col
+            # Map underscore-free version (e.g. "sex" for "Sex")
+            self._alias_map[col.lower().replace("_", " ")] = col
 
     # ------------------------------------------------------------------ #
     # Public API
@@ -225,7 +227,7 @@ class NLQueryParser:
         filters = self._detect_filters(q_lower, schema_context)
 
         # ---- Step 7: Determine aggregation column ----
-        agg_col = self._pick_agg_column(resolved_columns, schema_context, agg_fn)
+        agg_col = self._pick_agg_column(resolved_columns, schema_context, agg_fn, group_by)
 
         # ---- Step 8: Build sort spec if sort was detected ----
         if sort_desc is not None:
@@ -249,7 +251,7 @@ class NLQueryParser:
         # auto-infer SUM on the first numeric column and group by date.
         if intent == "trend" and not agg_fn:
             agg_fn = "sum"
-            agg_col = self._pick_agg_column(resolved_columns, schema_context, agg_fn)
+            agg_col = self._pick_agg_column(resolved_columns, schema_context, agg_fn, group_by)
             # Group by the first date column if not already grouped by one.
             if schema_context.date_columns and not any(
                 g in schema_context.date_columns for g in group_by
@@ -270,7 +272,7 @@ class NLQueryParser:
         # "distribution of Revenue" → histogram; infer COUNT aggregation with no group
         if intent == "distribution" and not agg_fn:
             agg_fn = "count"
-            agg_col = self._pick_agg_column(resolved_columns, schema_context, agg_fn)
+            agg_col = self._pick_agg_column(resolved_columns, schema_context, agg_fn, group_by)
 
         # ---- Step 10: Determine operation type ----
         if agg_fn and agg_col:
@@ -316,10 +318,13 @@ class NLQueryParser:
     ) -> List[str]:
         """Find all dataset columns mentioned in the query.
 
-        Uses three strategies:
-        1. Exact alias match against the WSP column embeddings.
-        2. Fuzzy match using ``difflib.get_close_matches``.
+        Uses four strategies in priority order:
+        1. Exact alias/synonym match against WSP column embeddings (longest-first).
+        2. Fuzzy match using ``difflib.get_close_matches`` on individual tokens.
         3. Token overlap with column name parts.
+        4. **Value-to-column reverse lookup** — if a word matches a known
+           categorical value (e.g. "male" → Sex column), the owning column
+           is added.  This is the WSP v2 key addition.
         """
         found: List[str] = []
         found_set: set = set()
@@ -349,7 +354,78 @@ class NLQueryParser:
                     found.append(original)
                     found_set.add(original)
 
+        # Strategy 3+4: Value-based column resolution (WSP v2).
+        # Find columns whose categorical values are mentioned in the query.
+        value_resolved = self._resolve_columns_from_values(q_lower, ctx)
+        for col in value_resolved:
+            if col not in found_set:
+                found.append(col)
+                found_set.add(col)
+
         return found
+
+    def _resolve_columns_from_values(
+        self, q_lower: str, ctx: SchemaContext
+    ) -> List[str]:
+        """Identify columns by detecting their categorical VALUES in the query.
+
+        This is the WSP v2 value-awareness layer.  It consults the
+        ``SchemaContext.value_to_column_map`` reverse index built at upload
+        time to detect when users mention data values (e.g. "male", "female",
+        "summer", "gold") rather than column names.
+
+        Strategy:
+        - Single-token values (e.g. "M", "F") must appear as a whole word
+          boundary match to avoid false positives.
+        - Multi-word values (e.g. "cross country skiing") are substring matched.
+        - Value matches from the same column are deduplicated; the column is
+          added once regardless of how many of its values appear.
+
+        Args:
+            q_lower: Lowercase query string.
+            ctx: Schema context with ``value_to_column_map``.
+
+        Returns:
+            Ordered list of column names whose values were detected.
+        """
+        resolved: List[str] = []
+        resolved_set: set = set()
+
+        if not ctx.value_to_column_map:
+            return resolved
+
+        # Sort by value length descending so multi-word values match before
+        # their sub-tokens (e.g. "cross country skiing" before "country").
+        sorted_values = sorted(
+            ctx.value_to_column_map.items(), key=lambda kv: len(kv[0]), reverse=True
+        )
+
+        for val_lower, col in sorted_values:
+            if col in resolved_set:
+                continue  # Column already captured from an earlier value
+            if len(val_lower) < 1:
+                continue
+
+            # Whole-word boundary match for short single-token values (< 4 chars)
+            # to avoid "m" matching "medium", "f" matching "for", etc.
+            if len(val_lower) <= 2:
+                pattern = rf"\b{re.escape(val_lower)}\b"
+                if re.search(pattern, q_lower, re.I):
+                    resolved.append(col)
+                    resolved_set.add(col)
+            elif " " in val_lower:
+                # Multi-token: substring match is fine
+                if val_lower in q_lower:
+                    resolved.append(col)
+                    resolved_set.add(col)
+            else:
+                # Single token ≥ 3 chars: whole-word boundary
+                pattern = rf"\b{re.escape(val_lower)}\b"
+                if re.search(pattern, q_lower, re.I):
+                    resolved.append(col)
+                    resolved_set.add(col)
+
+        return resolved
 
     def _fuzzy_match_column(
         self, term: str, columns: List[str]
@@ -418,17 +494,32 @@ class NLQueryParser:
         resolved_columns: List[str],
         ctx: SchemaContext,
         agg_fn: Optional[str],
+        group_by: Optional[List[str]] = None,
     ) -> Optional[str]:
         """Pick the best aggregation target column.
 
-        Prefers numeric columns.  If the aggregation function is 'count' or
-        'distinct_count', any column type works.
+        For ``count`` / ``distinct_count``, we prefer:
+        1. The group-by column (if any) — "count of male and female by Sex" → Sex.
+        2. The first resolved categorical/dimension column.
+        3. Any resolved column.
+        4. First schema column as last resort.
+
+        For numeric aggs (``sum``, ``mean``, etc.), we prefer numeric columns.
         """
         if not agg_fn:
             return None
 
-        # For count, prefer the first resolved column, or any column.
+        gb = group_by or []
+
         if agg_fn in ("count", "distinct_count"):
+            # Prefer the group-by column so COUNT(*) groups over the right dim.
+            for col in gb:
+                return col
+            # Prefer categorical/dimension columns from resolved set.
+            for col in resolved_columns:
+                if col in ctx.categorical_columns:
+                    return col
+            # Any resolved column.
             for col in resolved_columns:
                 return col
             # Fall back to first column in schema.
@@ -455,7 +546,18 @@ class NLQueryParser:
         ctx: SchemaContext,
         resolved_columns: List[str],
     ) -> List[str]:
-        """Detect group-by columns from 'by <col>', 'per <col>', etc."""
+        """Detect group-by columns from 'by <col>', 'per <col>', etc.
+
+        WSP v2 Additions:
+        - **Value-based implicit group-by**: If the query mentions categorical
+          values (e.g. "male and female") but no explicit "by <col>" signal,
+          the owning column (e.g. Sex) is inferred as the group-by dimension.
+          This is detected by checking which resolved columns came from
+          value-to-column resolution (they appear in ``resolved_columns`` but
+          their name is NOT explicitly mentioned in the query).
+        - **Single-column count guard**: "count of male and female" should
+          group by Sex, NOT filter to male OR female.
+        """
         group_cols: List[str] = []
         group_set: set = set()
 
@@ -489,8 +591,33 @@ class NLQueryParser:
                         group_cols.append(col)
                         group_set.add(col)
 
-        # If no explicit group-by found but we have resolved categorical columns
-        # and more than one column was resolved, use the first categorical as group.
+        # ── WSP v2: Implicit group-by from value-resolved columns ────────
+        # If the query mentions values of a categorical column (e.g. "male and
+        # female" → Sex was resolved via value_to_column_map) but no explicit
+        # group-by signal was found, treat that column as the group-by dimension.
+        #
+        # Heuristic: a column was "value-resolved" (not name-resolved) if its
+        # lowercased name does NOT appear directly in the query as a whole word.
+        if not group_cols:
+            for col in resolved_columns:
+                if col in group_set:
+                    continue
+                if col not in ctx.categorical_columns:
+                    continue
+                col_lower = col.lower()
+                col_no_underscore = col_lower.replace("_", " ")
+                # Check if the column's NAME (or its space-separated form) is
+                # explicitly mentioned.  If NOT → it was value-resolved.
+                name_mentioned = bool(
+                    re.search(rf"\b{re.escape(col_lower)}\b", q_lower)
+                    or re.search(rf"\b{re.escape(col_no_underscore)}\b", q_lower)
+                )
+                if not name_mentioned:
+                    # Column surfaced via value resolution → implicit group-by
+                    group_cols.append(col)
+                    group_set.add(col)
+
+        # ── Fallback: multi-column resolved → first categorical as group ──
         if not group_cols and len(resolved_columns) > 1:
             for rc in resolved_columns:
                 if rc in ctx.categorical_columns and rc not in group_set:
@@ -514,11 +641,30 @@ class NLQueryParser:
           - "only <value> <col>"  / "for <value> <col>"
           - "<col> > <number>", "<col> < <number>", etc.
           - Quoted values: 'Completed', "Active"
+
+        WSP v2: Categorical value detection is now **intent-aware**.  When the
+        query asks for a COUNT/breakdown of multiple values from the same column
+        (implying a GROUP-BY, e.g. "count of male and female"), we do NOT emit
+        individual filters for each value because doing so would only return one
+        group.  Filter emission is suppressed for a column when both:
+        (a) multiple distinct values from the SAME column appear in the query, AND
+        (b) the query contains an aggregation keyword (count, total, avg, etc.)
+            without an explicit "where … is …" or "only … for …" phrase.
         """
         filters: List[FilterCondition] = []
         seen: set = set()
 
-        # Explicit quoted value detection.
+        # Detect whether the query has explicit filter-intent language.
+        explicit_filter_re = re.compile(
+            r"\b(?:where|only|just|filter|for only|show only|whose|that (?:is|are))\b",
+            re.I,
+        )
+        has_explicit_filter_intent = bool(explicit_filter_re.search(q_lower))
+
+        # Also detect aggregation keywords for the multi-value suppression check.
+        agg_keywords_present = any(kw in q_lower for kw in _AGG_KEYWORDS)
+
+        # Explicit quoted value detection (always safe to emit as filter).
         quoted_re = re.compile(
             r"(?:where|for|with|only)\s+(\w[\w\s]*?)\s*(?:is|=|==|equals?)\s*['\"](.+?)['\"]",
             re.I,
@@ -536,22 +682,36 @@ class NLQueryParser:
                     seen.add(key)
 
         # Status/category shorthand: "completed orders" → Status == "Completed"
-        # This uses domain vocabulary to detect categorical values in the query.
+        # Uses domain vocabulary to detect categorical values in the query.
+        # WSP v2: Track how many distinct values per column appear; if > 1 and
+        # no explicit filter intent → this is a GROUP-BY query, not a filter.
+        col_value_matches: Dict[str, List[str]] = {}
         for col in ctx.categorical_columns:
             samples = ctx.sample_values.get(col, [])
             for sample_val in samples:
                 sv = str(sample_val).lower()
                 if len(sv) > 2 and sv in q_lower:
-                    key = (col, "==", str(sample_val))
-                    if key not in seen:
-                        filters.append(
-                            FilterCondition(
-                                col=col,
-                                op=FilterOp.EQ,
-                                value=str(sample_val),
-                            )
-                        )
-                        seen.add(key)
+                    col_value_matches.setdefault(col, []).append(str(sample_val))
+
+        for col, matched_values in col_value_matches.items():
+            # If multiple values from the same column match AND we have aggregation
+            # keywords without explicit filter phrasing → GROUP-BY, not filter.
+            is_group_by_intent = (
+                len(matched_values) > 1
+                and agg_keywords_present
+                and not has_explicit_filter_intent
+            )
+            if is_group_by_intent:
+                continue  # Suppress; _detect_group_by will handle this column
+
+            # Single value or explicit filter intent → emit filter
+            for sample_val in matched_values:
+                key = (col, "==", sample_val)
+                if key not in seen:
+                    filters.append(
+                        FilterCondition(col=col, op=FilterOp.EQ, value=sample_val)
+                    )
+                    seen.add(key)
 
         # Numeric comparison filters.
         numeric_ops = [
