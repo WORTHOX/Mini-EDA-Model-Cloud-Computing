@@ -148,19 +148,25 @@ def infer_intent(
                 return INTENT_MULTI_METRIC
             return INTENT_SINGLE_VALUE
 
-        # Count / distinct_count on a single group → distribution / proportion
+        # Ranked or Count queries over groups -> bar comparison or proportion (never scatter)
+        if query_plan.sort is not None:
+            return INTENT_CATEGORY_COMPARISON
+
+        # Count / distinct_count on a single group -> proportion / category breakdown
         if agg.fn in (AggFn.COUNT, AggFn.DISTINCT_COUNT):
             if num_categorical >= 1 and num_numeric <= 1:
                 return INTENT_PROPORTION
+            return INTENT_CATEGORY_COMPARISON
 
         # Time-intelligence modifier present
         if query_plan.time_intelligence is not None:
             return INTENT_CUMULATIVE_GROWTH
 
-        # Date in group_by → time trend
+        # Date or Year column in group_by -> time trend
         group_by_set = set(query_plan.group_by)
         date_cols = {c.name for c in columns if c.dtype_class == DtypeClass.DATE}
-        if group_by_set & date_cols:
+        year_cols = {c.name for c in columns if any(tok in c.name.lower().split("_") for tok in ("year", "yr"))}
+        if (group_by_set & date_cols) or (group_by_set & year_cols):
             return INTENT_TIME_TREND
 
         # Multiple group_by levels → hierarchical

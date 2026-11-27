@@ -233,18 +233,39 @@ def _apply_filters(
 ) -> pd.DataFrame:
     """Apply a sequence of whitelisted filter conditions to *df*.
 
-    Each filter is validated before application:
-      - Column must exist.
-      - Operator must be whitelisted.
-      - Value must pass the injection check.
+    Handles safe type alignment (e.g. stringified numbers for numeric columns,
+    case-insensitive trimmed equality for string columns) with zero eval/exec.
     """
     for filt in filters:
         _validate_column_exists(df, filt.col)
         _validate_operator(filt.op)
         _validate_filter_value(filt.value)
 
-        op_fn = _OPERATOR_MAP[filt.op]
-        mask = op_fn(df[filt.col], filt.value)
+        series = df[filt.col]
+        val = filt.value
+
+        # Align filter literal to numeric column dtype cleanly
+        if pd.api.types.is_numeric_dtype(series) and isinstance(val, str):
+            try:
+                f_val = float(val.replace(",", ""))
+                val = int(f_val) if (pd.api.types.is_integer_dtype(series) and f_val.is_integer()) else f_val
+            except ValueError:
+                pass
+
+        # Case-insensitive & whitespace-trimmed equality on string/object columns
+        if (
+            filt.op in ("==", "!=")
+            and isinstance(val, str)
+            and (pd.api.types.is_object_dtype(series) or pd.api.types.is_string_dtype(series))
+        ):
+            target = val.strip().lower()
+            s_norm = series.astype(str).str.strip().str.lower()
+            mask = (s_norm == target) if filt.op == "==" else (s_norm != target)
+            mask = mask & series.notna() if filt.op == "==" else mask
+        else:
+            op_fn = _OPERATOR_MAP[filt.op]
+            mask = op_fn(series, val)
+
         df = df.loc[mask].copy()
 
     return df
@@ -480,8 +501,15 @@ def execute_query_plan(
             columns_used.append(g)
 
     if plan.sort:
-        _validate_column_exists(df, plan.sort.by)
-        columns_used.append(plan.sort.by)
+        is_computed_count = (
+            plan.sort.by == "Count"
+            and plan.agg is not None
+            and plan.agg.fn == "count"
+            and bool(plan.group_by)
+        )
+        if not is_computed_count:
+            _validate_column_exists(df, plan.sort.by)
+            columns_used.append(plan.sort.by)
 
     # De-duplicate while preserving order.
     columns_used = list(dict.fromkeys(columns_used))
@@ -536,14 +564,23 @@ def execute_query_plan(
     # 5. Sort
     # ------------------------------------------------------------------
     if plan.sort and isinstance(working_df, pd.DataFrame) and not working_df.empty:
-        # Sort column must exist in the (possibly aggregated) result.
-        if plan.sort.by in working_df.columns:
-            working_df = _apply_sort(working_df, plan.sort)
-            metadata["sort"] = {"by": plan.sort.by, "desc": plan.sort.desc}
+        sort_target = plan.sort.by
+        if (
+            plan.agg
+            and plan.agg.fn == "count"
+            and plan.group_by
+            and sort_target == plan.agg.col
+            and "Count" in working_df.columns
+        ):
+            sort_target = "Count"
+
+        if sort_target in working_df.columns:
+            working_df = _apply_sort(working_df, SortSpec(by=sort_target, desc=plan.sort.desc))
+            metadata["sort"] = {"by": sort_target, "desc": plan.sort.desc}
         else:
             logger.warning(
                 "Sort column '%s' not present in aggregated result; skipping sort.",
-                plan.sort.by,
+                sort_target,
             )
 
     # ------------------------------------------------------------------

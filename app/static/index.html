@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>WEIGHT_SPACE // EDA_CONSOLE</title>
+    <title>EDA Engine // Analytics Console</title>
     <!-- Fonts: Inter Tight & JetBrains Mono -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -399,7 +399,7 @@
             font-weight: 600;
         }
 
-        .spec-val.active-wsp {
+        .spec-val.active-status {
             color: var(--accent-green);
         }
 
@@ -829,7 +829,7 @@
         }
 
         /* ═══════════════════════════════════════════════════════════════════════════
-           11. INTERACTIVE QA CONSOLE & STRUCTURED PLAN TERMINAL
+           11. INTERACTIVE QA CONSOLE
            ═══════════════════════════════════════════════════════════════════════════ */
         .qa-input-bar {
             display: grid;
@@ -878,9 +878,10 @@
             border-left: 3px solid var(--accent-green);
             border-radius: var(--radius-sm);
             padding: 16px 20px;
-            font-size: 0.95rem;
-            color: var(--text-primary);
-            line-height: 1.5;
+            font-size: 1rem;
+            font-weight: 500;
+            color: var(--text-bright);
+            line-height: 1.55;
         }
 
         .grounded-answer-tag {
@@ -889,7 +890,7 @@
             letter-spacing: 0.1em;
             text-transform: uppercase;
             color: var(--accent-green);
-            margin-bottom: 4px;
+            margin-bottom: 6px;
         }
 
         .telemetry-meta-bar {
@@ -914,37 +915,6 @@
 
         .meta-pill strong {
             color: var(--text-bright);
-        }
-
-        .plan-terminal {
-            background: #050507;
-            border: 1px solid var(--border-line);
-            border-radius: var(--radius-sm);
-            overflow: hidden;
-            margin-top: 12px;
-        }
-
-        .terminal-header {
-            background: var(--bg-surface);
-            padding: 8px 14px;
-            border-bottom: 1px solid var(--border-line);
-            font-family: var(--font-mono);
-            font-size: 0.7rem;
-            letter-spacing: 0.08em;
-            text-transform: uppercase;
-            color: var(--text-muted);
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-        }
-
-        .terminal-code {
-            padding: 14px;
-            font-family: var(--font-mono);
-            font-size: 0.76rem;
-            color: var(--text-primary);
-            overflow-x: auto;
-            line-height: 1.6;
         }
 
         /* ═══════════════════════════════════════════════════════════════════════════
@@ -1013,9 +983,9 @@
     <header class="top-nav">
         <div class="brand-block">
             <div class="brand-title">
-                WEIGHT_SPACE <span class="sys-code">//</span> EDA_CONSOLE
+                EDA <span class="sys-code">//</span> ENGINE
             </div>
-            <div class="brand-subtitle">ENGINEERING / TELEMETRY COCKPIT</div>
+            <div class="brand-subtitle">AUTOMATED ANALYTICS & QA CONSOLE</div>
         </div>
 
         <nav class="nav-tabs" role="tablist">
@@ -1055,42 +1025,42 @@
             <!-- Split 2-Column Hero Mission Banner -->
             <div class="hero-banner">
                 <div class="hero-left">
-                    <div class="category-tag">SYSTEM ARCHITECTURE // WSP-SYNTHESIS ENGINE</div>
-                    <h1 class="hero-headline">Weight-Space Natural-Language EDA Engine</h1>
+                    <div class="category-tag">AUTOMATED DATA PROFILING // TELEMETRY CONSOLE</div>
+                    <h1 class="hero-headline">EDA Engine</h1>
                     <p class="hero-desc">
-                        Domain-agnostic automated exploratory profiling and deterministic natural language QA.
-                        Leverages frontier weight-space parameter steering (Takehi et al., MIT CSAIL 2026) to
-                        synthesize zero-shot domain weights without costly gradient fine-tuning loops.
+                        Domain-agnostic exploratory data profiling across Univariate, Bivariate, and Multivariate
+                        insights paired with semantic natural-language question answering executed safely over
+                        your uploaded CSV datasets.
                     </p>
                     <div class="badge-chips-row">
-                        <span class="chip blue">[WSP: TENSOR SYNTHESIS]</span>
+                        <span class="chip blue">[INSIGHT-RANKED CHARTS]</span>
                         <span class="chip cyan">[ZERO EVAL/EXEC INVARIANT]</span>
-                        <span class="chip purple">[POWER BI DAX PARITY]</span>
-                        <span class="chip green">[HIGH-DENSITY PLOTLY]</span>
+                        <span class="chip purple">[SEMANTIC NL PARSER]</span>
+                        <span class="chip green">[RESPONSIVE PLOTLY]</span>
                     </div>
                 </div>
 
                 <div class="hero-right-specs">
                     <div class="specs-header">
                         <span>SYSTEM RUNTIME SPECS</span>
-                        <span style="color:var(--accent-green);">[CALIBRATED]</span>
+                        <span style="color:var(--accent-green);">[READY]</span>
                     </div>
                     <div class="specs-grid">
                         <div class="spec-item">
                             <span class="spec-key">ENGINE:</span>
-                            <span class="spec-val">WSP-FastAPI-v1.0.0</span>
+                            <span class="spec-val">EDA-Engine-v1.0.0</span>
                         </div>
                         <div class="spec-item">
-                            <span class="spec-key">KERNEL:</span>
-                            <span class="spec-val">Takehi-CSAIL-2026-Spec</span>
+                            <span class="spec-key">PROFILING TIERS:</span>
+                            <span class="spec-val">Univariate · Bivariate · Multivariate</span>
                         </div>
                         <div class="spec-item">
                             <span class="spec-key">COMPUTATION:</span>
                             <span class="spec-val">Whitelisted Pandas / DAX</span>
                         </div>
                         <div class="spec-item">
-                            <span class="spec-key">WSP TENSORS:</span>
-                            <span class="spec-val active-wsp">[W1, W2, b1] Synthesized</span>
+                            <span class="spec-key">NL QA PIPELINE:</span>
+                            <span class="spec-val active-status">Concept Vector + Value Index</span>
                         </div>
                         <div class="spec-item">
                             <span class="spec-key">SAFETY INVARIANT:</span>
@@ -1217,8 +1187,8 @@
         <section id="tab-qa" class="tab-page">
             <div class="cockpit-panel" style="margin-bottom: 24px;">
                 <div class="panel-header">
-                    <div class="panel-title">[NATURAL LANGUAGE QUERY DISPATCHER]</div>
-                    <span class="chip blue">[WSP PRE-STEERED PARSER]</span>
+                    <div class="panel-title">[NATURAL LANGUAGE QUESTION & ANSWER]</div>
+                    <span class="chip blue">[SEMANTIC QUERY ENGINE]</span>
                 </div>
 
                 <div class="qa-input-bar">
@@ -1296,6 +1266,24 @@
 
         const COCKPIT_PLOTLY_CONFIG = { responsive: true, displayModeBar: false };
 
+        // XSS sanitizer for untrusted CSV cells & query text
+        function escapeHtml(value) {
+            return String(value ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function resizeVisibleCharts() {
+            document.querySelectorAll('.tab-page.active .chart-canvas').forEach(el => {
+                if (el && el.data) {
+                    try { Plotly.Plots.resize(el); } catch (_) {}
+                }
+            });
+        }
+
         // ─────────────────────────────────────────────────────────────────
         // Navigation & Hotkeys
         // ─────────────────────────────────────────────────────────────────
@@ -1309,7 +1297,10 @@
             });
             const targetPage = document.getElementById(tabId);
             if (targetPage) targetPage.classList.add('active');
+            requestAnimationFrame(resizeVisibleCharts);
         }
+
+        window.addEventListener('resize', resizeVisibleCharts);
 
         document.querySelectorAll('.nav-tab-btn').forEach(btn => {
             btn.addEventListener('click', () => switchTab(btn.getAttribute('data-tab')));
@@ -1383,7 +1374,7 @@
         }
 
         async function loadSampleDataset(sampleId) {
-            showLoading(`SYNTHESIZING WEIGHT-SPACE FOR [${sampleId.toUpperCase()}]...`);
+            showLoading(`PROFILING SAMPLE DATASET [${sampleId.toUpperCase()}]...`);
             try {
                 const res = await fetch(`/api/sample/${sampleId}`, { method: 'POST' });
                 if (!res.ok) {
@@ -1402,16 +1393,17 @@
             isDatasetLoaded = true;
 
             // Update Top Bar Tag
-            document.getElementById('active-dataset-tag').textContent = `[${data.filename.toUpperCase()} · ${data.rows}R × ${data.columns}C]`;
+            document.getElementById('active-dataset-tag').textContent = `[${data.filename.toUpperCase()} · ${Number(data.rows).toLocaleString()}R × ${data.columns}C]`;
             document.getElementById('buffer-badge').textContent = '[BUFFER ACTIVE]';
             document.getElementById('buffer-badge').className = 'chip green';
 
             // Update Telemetry Buffer Text
+            const colList = (data.column_names || []).map(escapeHtml).join(', ');
             document.getElementById('telemetry-buffer-content').innerHTML = `
-                <div><span style="color:var(--text-faint);">DATASET:</span> <strong style="color:var(--text-bright);">${data.filename}</strong></div>
-                <div><span style="color:var(--text-faint);">DIMENSIONS:</span> ${data.rows.toLocaleString()} rows × ${data.columns} columns</div>
-                <div><span style="color:var(--text-faint);">FIELDS:</span> ${data.column_names.join(', ')}</div>
-                <div style="margin-top:8px; color:var(--accent-green);">[WEIGHT-SPACE PROGRAMMING COMPLETED — DOMAIN TENSORS INJECTED]</div>
+                <div><span style="color:var(--text-faint);">DATASET:</span> <strong style="color:var(--text-bright);">${escapeHtml(data.filename)}</strong></div>
+                <div><span style="color:var(--text-faint);">DIMENSIONS:</span> ${Number(data.rows).toLocaleString()} rows × ${data.columns} columns</div>
+                ${colList ? `<div><span style="color:var(--text-faint);">FIELDS:</span> ${colList}</div>` : ''}
+                <div style="margin-top:8px; color:var(--accent-green);">[SCHEMA INDEXED — READY FOR BASELINE EDA &amp; NATURAL-LANGUAGE QA]</div>
             `;
 
             // Fetch Schema & Baseline EDA in parallel
@@ -1446,11 +1438,11 @@
 
                     tr.innerHTML = `
                         <td style="color:var(--text-faint);">${String(idx + 1).padStart(2, '0')}</td>
-                        <td><strong style="color:var(--text-bright);">${col.name}</strong></td>
-                        <td><span class="type-badge ${badgeClass}">${col.dtype_class}</span></td>
+                        <td><strong style="color:var(--text-bright);">${escapeHtml(col.name)}</strong></td>
+                        <td><span class="type-badge ${badgeClass}">${escapeHtml(col.dtype_class)}</span></td>
                         <td class="num-col">${col.unique_count.toLocaleString()}</td>
                         <td class="num-col" style="${col.null_count > 0 ? 'color:var(--accent-coral);' : 'color:var(--text-faint);'}">${col.null_count}</td>
-                        <td style="color:var(--text-muted); font-size:0.72rem;">${col.sample_values.slice(0, 3).map(v => JSON.stringify(v)).join(', ')}</td>
+                        <td style="color:var(--text-muted); font-size:0.72rem;">${escapeHtml(col.sample_values.slice(0, 3).map(v => JSON.stringify(v)).join(', '))}</td>
                     `;
                     tbody.appendChild(tr);
                 });
@@ -1476,19 +1468,25 @@
                 document.getElementById('kpi-rows').textContent = eda.row_count.toLocaleString();
                 document.getElementById('kpi-cols').textContent = eda.column_count;
 
-                const totalCharts = (eda.univariate?.length || 0) + (eda.bivariate?.length || 0) + (eda.multivariate?.length || 0);
+                const visibleCharts = (tierList) => (tierList || []).filter(c => c.chart_type !== 'CARD' && c.chart_type !== 'MULTI_ROW_CARD');
+                const uCharts = visibleCharts(eda.univariate);
+                const bCharts = visibleCharts(eda.bivariate);
+                const mCharts = visibleCharts(eda.multivariate);
+                const totalCharts = uCharts.length + bCharts.length + mCharts.length;
                 document.getElementById('kpi-charts-total').textContent = totalCharts;
+                document.getElementById('kpi-charts-total').nextElementSibling.textContent =
+                    `U: ${uCharts.length} · B: ${bCharts.length} · M: ${mCharts.length} INSIGHTS`;
 
                 // First numeric KPI
                 const firstCard = (eda.univariate || []).find(c => c.chart_type === 'CARD' && c.data && c.data.length > 0);
                 if (firstCard) {
                     const row = firstCard.data[0];
-                    const key = Object.keys(row)[0];
-                    const val = row[key];
-                    document.getElementById('kpi-metric-val').textContent = formatMetric(val);
-                    document.getElementById('kpi-metric-label').textContent = key.toUpperCase();
+                    const metricName = firstCard.field_placement?.values || 'METRIC';
+                    const displayVal = row.mean !== undefined ? row.mean : (row.sum !== undefined ? row.sum : Object.values(row)[0]);
+                    document.getElementById('kpi-metric-val').textContent = formatMetric(displayVal);
+                    document.getElementById('kpi-metric-label').textContent = `MEAN · ${String(metricName).toUpperCase()}`;
                 } else {
-                    document.getElementById('kpi-metric-val').textContent = 'SYNTHESIZED';
+                    document.getElementById('kpi-metric-val').textContent = 'READY';
                     document.getElementById('kpi-metric-label').textContent = 'EDA PROFILER';
                 }
 
@@ -1504,9 +1502,9 @@
             container.innerHTML = '';
 
             const tiers = [
-                { key: 'univariate', title: 'TIER 1: UNIVARIATE PROFILING', items: eda.univariate || [] },
-                { key: 'bivariate', title: 'TIER 2: BIVARIATE RELATIONSHIPS', items: eda.bivariate || [] },
-                { key: 'multivariate', title: 'TIER 3: MULTIVARIATE CORRELATIONS', items: eda.multivariate || [] },
+                { key: 'univariate', title: 'UNIVARIATE ANALYSIS (ONE VARIABLE)', items: eda.univariate || [] },
+                { key: 'bivariate', title: 'BIVARIATE ANALYSIS (TWO VARIABLES)', items: eda.bivariate || [] },
+                { key: 'multivariate', title: 'MULTIVARIATE ANALYSIS (THREE+ VARIABLES)', items: eda.multivariate || [] },
             ];
 
             tiers.forEach((tier, tierIdx) => {
@@ -1519,9 +1517,9 @@
                     <div class="tier-header">
                         <div class="tier-title-wrap">
                             <span class="tier-title">${tier.title}</span>
-                            <span class="tier-counter">${charts.length} VISUALS</span>
+                            <span class="tier-counter">${charts.length} KEY INSIGHTS</span>
                         </div>
-                        <span class="chip">[SOP TIER ${tierIdx + 1}]</span>
+                        <span class="chip">[TIER ${tierIdx + 1}]</span>
                     </div>
                     <div class="chart-grid" id="tier-grid-${tier.key}"></div>
                 `;
@@ -1535,11 +1533,11 @@
 
                     card.innerHTML = `
                         <div class="chart-card-header">
-                            <span class="chart-card-title">${chart.title || 'Chart Visual'}</span>
-                            <span class="chart-type-tag">[${chart.chart_type}]</span>
+                            <span class="chart-card-title">${escapeHtml(chart.title || 'Chart Visual')}</span>
+                            <span class="chart-type-tag">[${escapeHtml(chart.chart_type)}]</span>
                         </div>
                         <div class="chart-canvas" id="${canvasId}"></div>
-                        ${chart.summary_text ? `<div class="chart-summary-bar">${chart.summary_text}</div>` : ''}
+                        ${chart.summary_text ? `<div class="chart-summary-bar">${escapeHtml(chart.summary_text)}</div>` : ''}
                     `;
                     grid.appendChild(card);
 
@@ -1575,16 +1573,26 @@
 
         function updateQASuggestions(columns) {
             const strip = document.getElementById('qa-suggestions-strip');
-            const numericCol = columns.find(c => c.dtype_class === 'NUMERIC')?.name || 'Revenue';
-            const catCol = columns.find(c => c.dtype_class === 'TEXT' || c.dtype_class === 'GEO')?.name || 'Category';
+            const numericCol = columns.find(c => c.dtype_class === 'NUMERIC' && c.name.toLowerCase() !== 'year')?.name
+                || columns.find(c => c.dtype_class === 'NUMERIC')?.name || 'Value';
+            const catCol = columns.find(c => (c.dtype_class === 'TEXT' || c.dtype_class === 'GEO') && c.unique_count > 1 && c.unique_count <= 60)?.name
+                || columns.find(c => c.dtype_class === 'TEXT' || c.dtype_class === 'GEO')?.name || 'Category';
 
-            strip.innerHTML = `
-                <span class="suggestion-chip" onclick="applySuggestion('total ${numericCol.toLowerCase()} by ${catCol.toLowerCase()}')">[TOTAL ${numericCol.toUpperCase()} BY ${catCol.toUpperCase()}]</span>
-                <span class="suggestion-chip" onclick="applySuggestion('top 5 by ${numericCol.toLowerCase()}')">[TOP 5 BY ${numericCol.toUpperCase()}]</span>
-                <span class="suggestion-chip" onclick="applySuggestion('show ${numericCol.toLowerCase()} trend over time')">[${numericCol.toUpperCase()} TREND OVER TIME]</span>
-                <span class="suggestion-chip" onclick="applySuggestion('average ${numericCol.toLowerCase()}')">[AVERAGE ${numericCol.toUpperCase()}]</span>
-                <span class="suggestion-chip" onclick="applySuggestion('count of records by ${catCol.toLowerCase()}')">[RECORDS BY ${catCol.toUpperCase()}]</span>
-            `;
+            const suggestions = [
+                { q: `average ${numericCol.toLowerCase()} by ${catCol.toLowerCase()}`, label: `AVERAGE ${numericCol.toUpperCase()} BY ${catCol.toUpperCase()}` },
+                { q: `count of records by ${catCol.toLowerCase()}`, label: `COUNT BY ${catCol.toUpperCase()}` },
+                { q: `top 5 ${catCol.toLowerCase()} by ${numericCol.toLowerCase()}`, label: `TOP 5 ${catCol.toUpperCase()} BY ${numericCol.toUpperCase()}` },
+                { q: `distribution of ${numericCol.toLowerCase()}`, label: `DISTRIBUTION OF ${numericCol.toUpperCase()}` },
+                { q: `average ${numericCol.toLowerCase()}`, label: `AVERAGE ${numericCol.toUpperCase()}` },
+            ];
+            strip.innerHTML = '';
+            suggestions.forEach(item => {
+                const chip = document.createElement('span');
+                chip.className = 'suggestion-chip';
+                chip.textContent = `[${item.label}]`;
+                chip.addEventListener('click', () => applySuggestion(item.q));
+                strip.appendChild(chip);
+            });
         }
 
         async function executeNLQuery() {
@@ -1592,7 +1600,7 @@
             if (!question) return;
 
             qaSubmitBtn.disabled = true;
-            qaSubmitBtn.textContent = 'DISPATCHING...';
+            qaSubmitBtn.textContent = 'ANALYZING...';
             const startTime = performance.now();
 
             try {
@@ -1613,8 +1621,8 @@
             } catch (err) {
                 document.getElementById('qa-results-container').innerHTML = `
                     <div class="grounded-answer-box" style="border-left-color:var(--accent-red); background:rgba(234,67,53,0.06); border-color:rgba(234,67,53,0.3);">
-                        <div class="grounded-answer-tag" style="color:var(--accent-red);">[QUERY PARSING / EXECUTION ERROR]</div>
-                        <div>${err.message}</div>
+                        <div class="grounded-answer-tag" style="color:var(--accent-red);">[COULD NOT PROCESS QUESTION]</div>
+                        <div>${escapeHtml(err.message)}</div>
                     </div>
                 `;
             } finally {
@@ -1627,28 +1635,36 @@
             const container = document.getElementById('qa-results-container');
             container.innerHTML = '';
 
-            // 1. Grounded Answer Callout
+            // 1. Plain-English Grounded Answer Callout
             const answerBox = document.createElement('div');
             answerBox.className = 'grounded-answer-box';
             answerBox.innerHTML = `
-                <div class="grounded-answer-tag">[GROUNDED 1-2 LINE RESULT SUMMARY]</div>
-                <div>${res.summary}</div>
+                <div class="grounded-answer-tag">[ANALYTICAL ANSWER]</div>
+                <div>${escapeHtml(res.summary)}</div>
             `;
             container.appendChild(answerBox);
 
-            // 2. Execution Telemetry Strip
+            // 2. Column & Filter Provenance Strip (without internal IR JSON)
+            const colsUsed = (res.columns_used && res.columns_used.length)
+                ? res.columns_used.map(escapeHtml).join(', ')
+                : 'Dataset';
+            const filterText = (res.filters_applied && res.filters_applied.length)
+                ? res.filters_applied.map(f => `${escapeHtml(f.col)} ${escapeHtml(f.op)} ${escapeHtml(f.value)}`).join(' · ')
+                : 'None';
+            const rowsMatched = res.total_rows_matched || (res.chart_payload?.data?.length || 0);
+
             const metaBar = document.createElement('div');
             metaBar.className = 'telemetry-meta-bar';
             metaBar.innerHTML = `
-                <span class="meta-pill">INTENT: <strong>[${res.intent.toUpperCase()}]</strong></span>
+                <span class="meta-pill">COLUMNS USED: <strong>${colsUsed}</strong></span>
                 <span style="color:var(--border-line);">|</span>
-                <span class="meta-pill">VISUAL: <strong>[${res.chart_payload?.chart_type || 'CARD'}]</strong></span>
+                <span class="meta-pill">FILTERS: <strong>${filterText}</strong></span>
                 <span style="color:var(--border-line);">|</span>
-                <span class="meta-pill">ROWS PROCESSED: <strong>${res.chart_payload?.data?.length || 0}</strong></span>
+                <span class="meta-pill">VISUAL: <strong>[${escapeHtml(res.chart_payload?.chart_type || 'CARD')}]</strong></span>
                 <span style="color:var(--border-line);">|</span>
-                <span class="meta-pill">LATENCY: <strong>${latency}ms</strong></span>
+                <span class="meta-pill">RESULTS: <strong>${Number(rowsMatched).toLocaleString()}</strong></span>
                 <span style="color:var(--border-line);">|</span>
-                <span class="meta-pill" style="color:var(--accent-green);">STATUS: <strong>[0 CODE-INJECTION]</strong></span>
+                <span class="meta-pill">${latency}ms</span>
             `;
             container.appendChild(metaBar);
 
@@ -1660,27 +1676,37 @@
 
                 card.innerHTML = `
                     <div class="chart-card-header">
-                        <span class="chart-card-title">${question}</span>
-                        <span class="chart-type-tag">[${res.chart_payload.chart_type}]</span>
+                        <span class="chart-card-title">${escapeHtml(question)}</span>
+                        <span class="chart-type-tag">[${escapeHtml(res.chart_payload.chart_type)}]</span>
                     </div>
                     <div class="chart-canvas" id="${canvasId}"></div>
                 `;
                 container.appendChild(card);
                 setTimeout(() => renderPlotlyChart(canvasId, res.chart_payload), 50);
-            }
 
-            // 4. Structured JSON Query Plan Terminal
-            if (res.query_plan) {
-                const terminal = document.createElement('div');
-                terminal.className = 'plan-terminal';
-                terminal.innerHTML = `
-                    <div class="terminal-header">
-                        <span>[STRUCTURED JSON QUERY PLAN (IR)]</span>
-                        <span style="color:var(--accent-cyan);">DETERMINISTIC WHITELIST MAP</span>
-                    </div>
-                    <pre class="terminal-code">${JSON.stringify(res.query_plan, null, 2)}</pre>
-                `;
-                container.appendChild(terminal);
+                // Show exact compact breakdown table underneath for small grouped results
+                if (
+                    res.chart_payload.chart_type !== 'CARD'
+                    && res.chart_payload.chart_type !== 'MATRIX'
+                    && res.chart_payload.chart_type !== 'HISTOGRAM'
+                    && res.chart_payload.chart_type !== 'SCATTER'
+                    && res.chart_payload.data.length > 1
+                    && res.chart_payload.data.length <= 25
+                ) {
+                    const tblWrap = document.createElement('div');
+                    tblWrap.className = 'cockpit-panel';
+                    tblWrap.style.padding = '16px';
+                    const tblCanvasId = 'qa-tbl-' + Date.now();
+                    tblWrap.innerHTML = `
+                        <div class="panel-header" style="margin-bottom:10px; padding-bottom:8px;">
+                            <div class="panel-title">[EXACT VALUES BREAKDOWN]</div>
+                            <span class="chip">${res.chart_payload.data.length} ROWS</span>
+                        </div>
+                        <div id="${tblCanvasId}"></div>
+                    `;
+                    container.appendChild(tblWrap);
+                    renderTable(document.getElementById(tblCanvasId), res.chart_payload.data);
+                }
             }
         }
 
@@ -1701,6 +1727,7 @@
                     case 'CLUSTERED_BAR': renderBar(el, data, fp, 'h'); break;
                     case 'COLUMN':
                     case 'CLUSTERED_COLUMN': renderBar(el, data, fp, 'v'); break;
+                    case 'STACKED_BAR': renderStackedBar(el, data, fp); break;
                     case 'LINE': renderLine(el, data, fp); break;
                     case 'AREA': renderArea(el, data, fp); break;
                     case 'SCATTER': renderScatter(el, data, fp); break;
@@ -1721,16 +1748,51 @@
         }
 
         function renderBar(el, data, fp, orientation) {
-            const xCol = fp.axis_x || Object.keys(data[0])[0];
-            const yCol = fp.axis_y || Object.keys(data[0])[1] || Object.keys(data[0])[0];
+            const keys = Object.keys(data[0]);
+            const colA = fp.axis_x || keys[0];
+            const colB = fp.axis_y || keys[1] || keys[0];
+            // Pick numeric vs categorical column reliably regardless of placement order
+            const aIsNum = typeof data[0][colA] === 'number';
+            const bIsNum = typeof data[0][colB] === 'number';
+            let catCol = colA, numCol = colB;
+            if (aIsNum && !bIsNum) {
+                numCol = colA; catCol = colB;
+            }
             const trace = {
                 type: 'bar',
                 orientation,
-                x: orientation === 'h' ? data.map(r => r[yCol]) : data.map(r => r[xCol]),
-                y: orientation === 'h' ? data.map(r => r[xCol]) : data.map(r => r[yCol]),
+                x: orientation === 'h' ? data.map(r => r[numCol]) : data.map(r => r[catCol]),
+                y: orientation === 'h' ? data.map(r => r[catCol]) : data.map(r => r[numCol]),
                 marker: { color: '#4285f4' },
             };
-            Plotly.newPlot(el, [trace], COCKPIT_PLOTLY_LAYOUT, COCKPIT_PLOTLY_CONFIG);
+            const layout = orientation === 'h'
+                ? { ...COCKPIT_PLOTLY_LAYOUT, margin: { ...COCKPIT_PLOTLY_LAYOUT.margin, l: 110 }, yaxis: { ...COCKPIT_PLOTLY_LAYOUT.yaxis, automargin: true } }
+                : { ...COCKPIT_PLOTLY_LAYOUT, xaxis: { ...COCKPIT_PLOTLY_LAYOUT.xaxis, automargin: true } };
+            Plotly.newPlot(el, [trace], layout, COCKPIT_PLOTLY_CONFIG);
+        }
+
+        function renderStackedBar(el, data, fp) {
+            const keys = Object.keys(data[0]);
+            const xCol = fp.axis_x || keys[0];
+            const yCol = fp.axis_y || keys[1] || keys[0];
+            const legCol = fp.legend || keys[2];
+            if (!legCol || data[0][legCol] === undefined) {
+                renderBar(el, data, fp, 'v');
+                return;
+            }
+            const groups = [...new Set(data.map(r => r[legCol]))];
+            const colors = ['#4285f4', '#4cc9f0', '#4ade80', '#ffb020', '#ff6b4a', '#a78bfa'];
+            const traces = groups.map((g, i) => {
+                const sub = data.filter(r => r[legCol] === g);
+                return {
+                    type: 'bar',
+                    name: String(g),
+                    x: sub.map(r => r[xCol]),
+                    y: sub.map(r => r[yCol]),
+                    marker: { color: colors[i % colors.length] },
+                };
+            });
+            Plotly.newPlot(el, traces, { ...COCKPIT_PLOTLY_LAYOUT, barmode: 'stack', showlegend: true }, COCKPIT_PLOTLY_CONFIG);
         }
 
         function renderLine(el, data, fp) {
@@ -1827,9 +1889,9 @@
             const val = row[key] !== undefined ? row[key] : Object.values(row)[0];
             el.innerHTML = `
                 <div style="display:flex; flex-direction:column; align-items:center; justify-content:center; height:100%; min-height:220px; text-align:center;">
-                    <div style="font-family:var(--font-mono); font-size:0.75rem; letter-spacing:0.12em; text-transform:uppercase; color:var(--text-muted); margin-bottom:8px;">${key}</div>
-                    <div style="font-family:var(--font-mono); font-size:3.2rem; font-weight:700; color:var(--accent-green); line-height:1; font-variant-numeric:tabular-nums; margin-bottom:8px;">${formatMetric(val)}</div>
-                    <div style="font-family:var(--font-mono); font-size:0.75rem; color:var(--text-faint);">${title || 'KPI METRIC'}</div>
+                    <div style="font-family:var(--font-mono); font-size:0.75rem; letter-spacing:0.12em; text-transform:uppercase; color:var(--text-muted); margin-bottom:8px;">${escapeHtml(key)}</div>
+                    <div style="font-family:var(--font-mono); font-size:3.2rem; font-weight:700; color:var(--accent-green); line-height:1; font-variant-numeric:tabular-nums; margin-bottom:8px;">${escapeHtml(formatMetric(val))}</div>
+                    <div style="font-family:var(--font-mono); font-size:0.75rem; color:var(--text-faint);">${escapeHtml(title || 'KPI METRIC')}</div>
                 </div>
             `;
         }
@@ -1849,14 +1911,15 @@
         function renderTable(el, data) {
             const cols = Object.keys(data[0]);
             let html = '<div class="table-frame" style="max-height:300px;"><table class="telemetry-table"><thead><tr>';
-            cols.forEach(c => html += `<th>${c.toUpperCase()}</th>`);
+            cols.forEach(c => html += `<th>${escapeHtml(c.toUpperCase())}</th>`);
             html += '</tr></thead><tbody>';
             data.slice(0, 100).forEach(row => {
                 html += '<tr>';
                 cols.forEach(c => {
                     const val = row[c];
                     const isNum = typeof val === 'number';
-                    html += `<td class="${isNum ? 'num-col' : ''}">${val != null ? val : ''}</td>`;
+                    const formatted = isNum && !Number.isInteger(val) ? Number(val).toLocaleString(undefined, { maximumFractionDigits: 3 }) : (isNum ? val.toLocaleString() : escapeHtml(val != null ? val : ''));
+                    html += `<td class="${isNum ? 'num-col' : ''}">${formatted}</td>`;
                 });
                 html += '</tr>';
             });

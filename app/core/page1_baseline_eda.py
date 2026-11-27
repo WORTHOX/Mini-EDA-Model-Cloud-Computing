@@ -1,17 +1,25 @@
-"""Automated Baseline EDA Generator (Page 1).
+"""Automated Baseline EDA Engine (Page 1).
 
-On CSV upload this module automatically produces three tiers of analysis:
+Generates insight-ranked, volume-controlled exploratory visuals organized into
+three analytical tiers:
 
-  * **Tier 1 – Univariate**: KPI cards, histograms, bar-frequency charts.
-  * **Tier 2 – Bivariate**: time-series lines, clustered bars, scatter plots.
-  * **Tier 3 – Multivariate**: bubble charts, pivot/matrix tables, stacked
-    bar/area charts.
+  * **Tier 1 – Univariate**: KPI summary cards + top-ranked continuous
+    distributions (histograms) + top-ranked categorical frequencies (bars).
+  * **Tier 2 – Bivariate**: Top time-series trends, strongest category-vs-metric
+    separations (scored by ANOVA eta-squared), and strongest numeric correlations
+    (scored by Pearson |r|).
+  * **Tier 3 – Multivariate**: High-signal 3-metric bubble plot, low-cardinality
+    pivot matrix, and multi-dimensional stacked breakdown.
 
-All numeric computations use the DAX-mapped Pandas functions defined in the
-project specification (``DAX Expressions.pdf``).
-
-Visual payloads are emitted as :class:`ChartPayload` objects that the frontend
-can render directly via Plotly / Chart.js / any charting library.
+Design guarantees:
+  * Strict per-tier visual caps prevent chart overload on wide datasets.
+  * Continuous chart payloads (histograms, scatter, bubble) are capped to
+    representative samples on large datasets (> 2,500 rows) while exact
+    summary statistics (correlation r, KPI totals, ANOVA scores) use 100% of
+    the data.
+  * Additive metrics (Revenue, Profit, Units, Cost...) aggregate with SUM;
+    intensive / attribute metrics (Age, Height, Weight, Temp, Rate...)
+    aggregate with MEAN so grouped bars and trends remain meaningful.
 """
 
 from __future__ import annotations
@@ -19,7 +27,7 @@ from __future__ import annotations
 import logging
 import math
 from itertools import combinations
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -30,22 +38,42 @@ from app.schemas.visual_payload import ChartPayload, ChartType, FieldPlacement
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
-# Configuration constants
+# Tier volume caps & sampling limits
 # ---------------------------------------------------------------------------
 
-_MAX_TEXT_UNIQUES_BAR: int = 30
-_MAX_TEXT_UNIQUES_BIVARIATE: int = 20
-_MAX_SCATTER_PAIRS: int = 6
-_MAX_BUBBLE_CHARTS: int = 2
+_MAX_KPI_CARDS: int = 4
+_MAX_UNI_HISTOGRAMS: int = 3
+_MAX_UNI_BARS: int = 3
+_MAX_UNI_TOTAL_CHARTS: int = 6       # Max visible Tier 1 charts (excl. CARD)
+
+_MAX_BI_TRENDS: int = 2
+_MAX_BI_CAT_BARS: int = 2
+_MAX_BI_SCATTERS: int = 2
+_MAX_BI_TOTAL_CHARTS: int = 5        # Max Tier 2 visuals
+
+_MAX_MULTI_BUBBLES: int = 1
+_MAX_MULTI_MATRICES: int = 1
+_MAX_MULTI_STACKED: int = 1          # Max Tier 3 visuals = 3
+
+_MAX_BAR_CATEGORIES: int = 12
+_MAX_HIST_SAMPLE: int = 2500
+_MAX_SCATTER_SAMPLE: int = 1500
+_MAX_BUBBLE_SAMPLE: int = 1200
 
 _GEO_KEYWORDS: frozenset[str] = frozenset({
     "lat", "latitude", "lon", "lng", "longitude", "city", "state",
     "country", "zip", "zipcode", "zip_code", "postal", "region",
     "location", "address", "county", "province", "district", "geo",
+    "origin", "destination",
 })
 _DATE_KEYWORDS: frozenset[str] = frozenset({
     "date", "datetime", "timestamp", "time", "day", "month", "year", "period",
 })
+_NON_ADDITIVE_HINTS: Tuple[str, ...] = (
+    "age", "height", "weight", "temp", "rate", "ratio", "pct", "percent",
+    "per_capita", "yield", "score", "index", "avg", "mean", "median",
+    "duration", "days", "stay", "transit", "year", "lat", "lon",
+)
 
 
 # ---------------------------------------------------------------------------
@@ -55,6 +83,7 @@ _DATE_KEYWORDS: frozenset[str] = frozenset({
 
 class ColumnMeta(BaseModel):
     """Schema / metadata descriptor for a single DataFrame column."""
+
     name: str
     dtype_class: Literal["TEXT", "NUMERIC", "DATE", "GEO"]
     sample_values: List[Any] = Field(default_factory=list)
@@ -63,35 +92,34 @@ class ColumnMeta(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Column classification
+# Column classification & statistical scoring helpers
 # ---------------------------------------------------------------------------
 
 
 def _is_geo_column(col_name: str) -> bool:
-    """Return ``True`` if the column name matches a geographic keyword."""
+    """Return True if the column name matches a geographic keyword."""
     lower = col_name.lower()
-    return any(kw == lower or kw in lower.replace("_", " ").split() for kw in _GEO_KEYWORDS)
+    tokens = set(lower.replace("-", "_").split("_"))
+    return any(kw == lower or kw in tokens for kw in _GEO_KEYWORDS)
 
 
 def _try_parse_datetime(series: pd.Series) -> bool:
-    """Return ``True`` if the series can be parsed as datetime.
-
-    Uses strict format inference to avoid false positives on plain text
-    columns like 'North', 'South' which dateutil can parse ambiguously.
-    """
+    """Return True if the series can be parsed reliably as datetime."""
     if pd.api.types.is_datetime64_any_dtype(series):
         return True
     try:
         sample = series.dropna().head(50).astype(str)
         if sample.empty:
             return False
-        # Require the column name to contain a date-like keyword,
-        # OR the values themselves to contain digits (date-like patterns).
-        col_name_lower = series.name.lower() if series.name else ""
+        col_name_lower = str(series.name).lower() if series.name else ""
         has_date_keyword = any(kw in col_name_lower for kw in _DATE_KEYWORDS)
-        has_digit_values = sample.str.contains(r"\d", regex=True).mean() > 0.5
+        has_date_pattern = sample.str.contains(
+            r"^\d{4}[-/]\d{1,2}[-/]\d{1,2}|^\d{1,2}[-/]\d{1,2}[-/]\d{2,4}", regex=True
+        ).mean() > 0.5
 
-        if not has_date_keyword and not has_digit_values:
+        if not has_date_keyword and not has_date_pattern:
+            return False
+        if not has_date_pattern and sample.str.contains(r"\d", regex=True).mean() <= 0.5:
             return False
 
         pd.to_datetime(sample, errors="raise", format="mixed")
@@ -101,14 +129,7 @@ def _try_parse_datetime(series: pd.Series) -> bool:
 
 
 def classify_columns(df: pd.DataFrame) -> List[ColumnMeta]:
-    """Classify every column in *df* into TEXT, NUMERIC, DATE, or GEO.
-
-    Classification priority (first match wins):
-      1. **NUMERIC** – ``int64``, ``float64``, or other numeric dtypes.
-      2. **DATE** – already ``datetime64`` or parseable by ``pd.to_datetime``.
-      3. **GEO** – column name matches geographic keywords.
-      4. **TEXT** – everything else.
-    """
+    """Classify every column in *df* into TEXT, NUMERIC, DATE, or GEO."""
     metas: List[ColumnMeta] = []
 
     for col in df.columns:
@@ -141,12 +162,7 @@ def classify_columns(df: pd.DataFrame) -> List[ColumnMeta]:
     return metas
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
 def _safe_float(v: Any) -> Optional[float]:
-    """Convert *v* to ``float``, returning ``None`` on failure."""
     try:
         f = float(v)
         return None if (math.isnan(f) or math.isinf(f)) else round(f, 4)
@@ -155,7 +171,6 @@ def _safe_float(v: Any) -> Optional[float]:
 
 
 def _fmt(val: Any) -> str:
-    """Format a number for summary text."""
     if val is None:
         return "N/A"
     try:
@@ -173,8 +188,127 @@ def _fmt(val: Any) -> str:
     return f"{n:,.2f}"
 
 
+def _is_year_numeric(meta: ColumnMeta, df: pd.DataFrame) -> bool:
+    """Detect integer year columns like Year (1960..2016) stored as NUMERIC."""
+    lower = meta.name.lower()
+    if not any(tok in lower.replace("-", "_").split("_") for tok in ("year", "yr", "fiscal_year")):
+        return False
+    s = df[meta.name].dropna()
+    if s.empty:
+        return False
+    return float(s.min()) >= 1800 and float(s.max()) <= 2150
+
+
+def _is_identifier_like(meta: ColumnMeta, row_count: int) -> bool:
+    """Detect row identifiers or free-text names with near-unique cardinality."""
+    lower = meta.name.lower()
+    if any(tok in lower.split("_") for tok in ("id", "uuid", "key")) or lower.endswith("_id"):
+        return True
+    if row_count > 100 and (meta.unique_count / row_count) > 0.3 and meta.unique_count > 100:
+        return True
+    return False
+
+
+def _is_additive_metric(col_name: str) -> bool:
+    """Return True if summing the column makes domain sense (Revenue, Units, Cost)."""
+    lower = col_name.lower()
+    return not any(h in lower for h in _NON_ADDITIVE_HINTS)
+
+
+def _score_numeric_interestingness(df: pd.DataFrame, meta: ColumnMeta) -> float:
+    """Rank numeric columns for univariate insights (continuous spread + completeness)."""
+    n_rows = max(len(df), 1)
+    if _is_year_numeric(meta, df) or _is_identifier_like(meta, n_rows):
+        return -1.0
+    if meta.unique_count <= 2:
+        return 0.05  # Binary flags belong in Bar frequency, not continuous histograms
+
+    s = df[meta.name].dropna()
+    if len(s) < 2:
+        return 0.0
+
+    completeness = 1.0 - (meta.null_count / n_rows)
+    mean_abs = abs(float(s.mean()))
+    std_val = float(s.std(ddof=0))
+    if std_val == 0:
+        return 0.0
+
+    # Robust spread ratio (IQR / (max-min)) avoids outlier-dominated scores
+    q75, q25 = np.percentile(s.values, [75, 25])
+    span = float(s.max() - s.min())
+    iqr_ratio = float(q75 - q25) / span if span > 0 else 0.0
+    cv = min(std_val / (mean_abs + 1e-9), 3.0)
+    card_bonus = min(math.log10(max(meta.unique_count, 2)), 2.5) / 2.5
+
+    # Prefer natural primary metrics over noisy macro indicators when completeness ties
+    short_name_bonus = 1.15 if len(meta.name) <= 18 else 0.85
+    return completeness * (0.4 + 0.6 * iqr_ratio + 0.25 * cv) * (0.5 + 0.5 * card_bonus) * short_name_bonus
+
+
+def _score_categorical_interestingness(df: pd.DataFrame, meta: ColumnMeta) -> float:
+    """Rank categorical/geo columns by normalized Shannon entropy + sweet-spot cardinality."""
+    n_rows = max(len(df), 1)
+    if _is_identifier_like(meta, n_rows) or meta.unique_count < 2 or meta.unique_count > 100:
+        return -1.0
+
+    vc = df[meta.name].dropna().value_counts()
+    if len(vc) < 2:
+        return -1.0
+
+    probs = (vc.values / vc.sum()).astype(float)
+    entropy = float(-np.sum(probs * np.log2(probs + 1e-12)))
+    max_entropy = math.log2(len(vc))
+    norm_entropy = entropy / max_entropy if max_entropy > 0 else 0.0
+
+    # Sweet spot: 2..20 categories most legible; slightly boost 3..15 over pure binary
+    k = len(vc)
+    if 3 <= k <= 15:
+        card_factor = 1.2
+    elif k == 2:
+        card_factor = 0.95
+    else:
+        card_factor = max(0.4, 1.0 - (k - 15) / 100.0)
+
+    completeness = 1.0 - (meta.null_count / n_rows)
+    return completeness * norm_entropy * card_factor
+
+
+def _anova_eta_squared(df: pd.DataFrame, cat_col: str, num_col: str) -> float:
+    """Compute effect size (between-group variance / total variance) in vectorized Pandas."""
+    sub = df[[cat_col, num_col]].dropna()
+    if len(sub) < 6:
+        return 0.0
+    # Focus on top 12 categories if medium cardinality
+    top_cats = sub[cat_col].value_counts().head(_MAX_BAR_CATEGORIES).index
+    sub = sub[sub[cat_col].isin(top_cats)]
+    if sub[cat_col].nunique() < 2:
+        return 0.0
+
+    total_var = float(sub[num_col].var(ddof=0))
+    if total_var <= 1e-12:
+        return 0.0
+
+    grand_mean = float(sub[num_col].mean())
+    grp = sub.groupby(cat_col, sort=False)[num_col].agg(["count", "mean"])
+    ss_between = float(((grp["count"] * (grp["mean"] - grand_mean) ** 2)).sum())
+    ss_total = total_var * len(sub)
+    return min(max(ss_between / max(ss_total, 1e-12), 0.0), 1.0)
+
+
+def _sample_series(series: pd.Series, max_n: int) -> pd.Series:
+    if len(series) <= max_n:
+        return series
+    return series.sample(n=max_n, random_state=42)
+
+
+def _sample_df(df: pd.DataFrame, max_n: int) -> pd.DataFrame:
+    if len(df) <= max_n:
+        return df
+    return df.sample(n=max_n, random_state=42)
+
+
 # ---------------------------------------------------------------------------
-# Tier 1 – Univariate Analysis
+# Tier 1 – Univariate Analysis (Capped & Insight-Ranked)
 # ---------------------------------------------------------------------------
 
 
@@ -182,76 +316,112 @@ def generate_univariate(
     df: pd.DataFrame,
     columns: List[ColumnMeta],
 ) -> List[ChartPayload]:
-    """Generate Tier-1 univariate chart payloads.
+    """Generate top-ranked Tier-1 univariate payloads (KPI cards, histograms, frequency bars)."""
+    if df.empty or not columns:
+        return []
 
-    For each NUMERIC column:
-      * A **KPI Card** with sum, mean, min, max, count, std.
-      * A **Histogram** of the distribution.
-
-    For each TEXT column (unique count < 30):
-      * A **Bar Frequency** chart of value counts.
-    """
     payloads: List[ChartPayload] = []
 
+    # Score continuous numerics & meaningful categoricals/geos
+    num_scored: List[Tuple[float, ColumnMeta]] = []
     for meta in columns:
         if meta.dtype_class == "NUMERIC":
-            series = df[meta.name].dropna()
+            score = _score_numeric_interestingness(df, meta)
+            num_scored.append((score, meta))
+    num_scored.sort(key=lambda x: x[0], reverse=True)
 
-            # ── KPI Card ──────────────────────────────────────────
-            kpi_stats = {
-                "count": len(df),
-                "sum": _safe_float(series.sum()),
-                "mean": _safe_float(series.mean()),
-                "min": _safe_float(series.min()),
-                "max": _safe_float(series.max()),
-                "std": _safe_float(series.std(ddof=0)),
-                "distinct_count": int(series.nunique()),
-            }
+    cat_scored: List[Tuple[float, ColumnMeta]] = []
+    for meta in columns:
+        if meta.dtype_class in ("TEXT", "GEO"):
+            score = _score_categorical_interestingness(df, meta)
+            if score > 0:
+                cat_scored.append((score, meta))
+        elif meta.dtype_class == "NUMERIC" and meta.unique_count <= 4 and not _is_year_numeric(meta, df):
+            score = _score_categorical_interestingness(df, meta)
+            if score > 0:
+                cat_scored.append((score, meta))
+    cat_scored.sort(key=lambda x: x[0], reverse=True)
 
-            payloads.append(ChartPayload(
-                chart_type=ChartType.CARD,
-                title=f"KPI Summary – {meta.name}",
-                field_placement=FieldPlacement(values=meta.name),
-                data=[kpi_stats],
-                summary_text=(
-                    f"{meta.name}: sum={_fmt(kpi_stats['sum'])}, "
-                    f"mean={_fmt(kpi_stats['mean'])}, "
-                    f"count={kpi_stats['count']:,}."
-                ),
-            ))
+    # 1. KPI Summary Cards (top _MAX_KPI_CARDS measures — used for KPI tiles & contract)
+    kpi_targets = [m for _, m in num_scored[:_MAX_KPI_CARDS]]
+    for meta in kpi_targets:
+        series = df[meta.name].dropna()
+        if series.empty:
+            continue
+        kpi_stats = {
+            "count": len(df),
+            "sum": _safe_float(series.sum()),
+            "mean": _safe_float(series.mean()),
+            "min": _safe_float(series.min()),
+            "max": _safe_float(series.max()),
+            "std": _safe_float(series.std(ddof=0)),
+            "distinct_count": int(series.nunique()),
+        }
+        payloads.append(ChartPayload(
+            chart_type=ChartType.CARD,
+            title=f"KPI Summary – {meta.name}",
+            field_placement=FieldPlacement(values=meta.name),
+            data=[kpi_stats],
+            summary_text=(
+                f"{meta.name}: mean={_fmt(kpi_stats['mean'])}, "
+                f"min={_fmt(kpi_stats['min'])}, max={_fmt(kpi_stats['max'])}."
+            ),
+        ))
 
-            # ── Histogram ─────────────────────────────────────────
-            if len(series) > 0:
-                hist_data = series.tolist()
-                payloads.append(ChartPayload(
-                    chart_type=ChartType.HISTOGRAM,
-                    title=f"Distribution – {meta.name}",
-                    field_placement=FieldPlacement(axis_x=meta.name),
-                    data=[{meta.name: v} for v in hist_data],
-                    summary_text=f"Distribution of {meta.name} across {len(hist_data)} values.",
-                ))
+    # Allocate visible chart slots across histograms and category bars (total <= _MAX_UNI_TOTAL_CHARTS)
+    visual_charts: List[ChartPayload] = []
 
-        elif meta.dtype_class == "TEXT" and meta.unique_count < _MAX_TEXT_UNIQUES_BAR:
-            # ── Bar Frequency ─────────────────────────────────────
-            vc = df[meta.name].value_counts().head(_MAX_TEXT_UNIQUES_BAR)
-            bar_data = [
-                {meta.name: str(label), "Count": int(count)}
-                for label, count in zip(vc.index, vc.values)
-            ]
+    hist_candidates = [(sc, m) for sc, m in num_scored if sc > 0]
+    n_hists = min(len(hist_candidates), _MAX_UNI_HISTOGRAMS)
+    n_bars = min(len(cat_scored), _MAX_UNI_TOTAL_CHARTS - n_hists)
+    # If few categoricals, give spare slots to histograms (up to _MAX_UNI_TOTAL_CHARTS)
+    if n_bars < _MAX_UNI_BARS:
+        n_hists = min(len(hist_candidates), _MAX_UNI_TOTAL_CHARTS - n_bars)
 
-            payloads.append(ChartPayload(
-                chart_type=ChartType.BAR,
-                title=f"Frequency – {meta.name}",
-                field_placement=FieldPlacement(axis_y=meta.name, axis_x="Count"),
-                data=bar_data,
-                summary_text=f"Top value: {vc.index[0]} ({vc.values[0]:,} occurrences)." if len(vc) > 0 else "",
-            ))
+    for _, meta in hist_candidates[:n_hists]:
+        full_series = df[meta.name].dropna()
+        if full_series.empty:
+            continue
+        sampled = _sample_series(full_series, _MAX_HIST_SAMPLE)
+        mean_v, std_v = _safe_float(full_series.mean()), _safe_float(full_series.std(ddof=0))
+        payloads_hist = ChartPayload(
+            chart_type=ChartType.HISTOGRAM,
+            title=f"Distribution – {meta.name}",
+            field_placement=FieldPlacement(axis_x=meta.name),
+            data=[{meta.name: float(v)} for v in sampled.tolist()],
+            summary_text=(
+                f"Mean = {_fmt(mean_v)}, Std = {_fmt(std_v)}, "
+                f"Range [{_fmt(full_series.min())} – {_fmt(full_series.max())}] "
+                f"(n = {len(full_series):,})."
+            ),
+        )
+        visual_charts.append(payloads_hist)
 
-    return payloads
+    for _, meta in cat_scored[:n_bars]:
+        vc = df[meta.name].dropna().value_counts().head(_MAX_BAR_CATEGORIES)
+        if vc.empty:
+            continue
+        bar_data = [
+            {meta.name: str(label), "Count": int(count)}
+            for label, count in zip(vc.index, vc.values)
+        ]
+        top_pct = (vc.values[0] / max(len(df), 1)) * 100
+        visual_charts.append(ChartPayload(
+            chart_type=ChartType.BAR,
+            title=f"Breakdown – {meta.name}" + (f" (Top {len(vc)})" if meta.unique_count > _MAX_BAR_CATEGORIES else ""),
+            field_placement=FieldPlacement(axis_y=meta.name, axis_x="Count"),
+            data=bar_data,
+            summary_text=(
+                f"Top value: {vc.index[0]} ({int(vc.values[0]):,}, {top_pct:.1f}% of rows; "
+                f"{meta.unique_count} distinct values)."
+            ),
+        ))
+
+    return payloads + visual_charts
 
 
 # ---------------------------------------------------------------------------
-# Tier 2 – Bivariate Analysis
+# Tier 2 – Bivariate Analysis (Statistically Ranked & Capped)
 # ---------------------------------------------------------------------------
 
 
@@ -259,102 +429,204 @@ def generate_bivariate(
     df: pd.DataFrame,
     columns: List[ColumnMeta],
 ) -> List[ChartPayload]:
-    """Generate Tier-2 bivariate chart payloads.
+    """Generate top-ranked Tier-2 bivariate insights (trends, category comparisons, scatters)."""
+    if df.empty or not columns:
+        return []
 
-    * DATE × NUMERIC → Line Chart (time-series trend).
-    * TEXT × NUMERIC (TEXT unique < 20) → Clustered Bar Chart.
-    * NUMERIC × NUMERIC (first few pairs) → Scatter Plot with correlation.
-    """
-    payloads: List[ChartPayload] = []
-
+    n_rows = len(df)
     date_cols = [c for c in columns if c.dtype_class == "DATE"]
-    num_cols = [c for c in columns if c.dtype_class == "NUMERIC"]
-    text_cols = [
+    year_cols = [c for c in columns if c.dtype_class == "NUMERIC" and _is_year_numeric(c, df)]
+    time_axes: List[Tuple[ColumnMeta, bool]] = [(c, False) for c in date_cols] + [(c, True) for c in year_cols]
+
+    cont_num_cols = [
         c for c in columns
-        if c.dtype_class == "TEXT" and c.unique_count < _MAX_TEXT_UNIQUES_BIVARIATE
+        if c.dtype_class == "NUMERIC"
+        and c.unique_count > 5
+        and not _is_year_numeric(c, df)
+        and not _is_identifier_like(c, n_rows)
+    ]
+    # Include low-cardinality fallback numerics only if dataset has no continuous ones
+    if not cont_num_cols:
+        cont_num_cols = [c for c in columns if c.dtype_class == "NUMERIC" and not _is_year_numeric(c, df)]
+
+    cat_cols = [
+        c for c in columns
+        if c.dtype_class in ("TEXT", "GEO")
+        and 2 <= c.unique_count <= 60
+        and not _is_identifier_like(c, n_rows)
     ]
 
-    # ── DATE × NUMERIC → Line Chart ────────────────────────────
-    for d_meta in date_cols:
-        date_series = pd.to_datetime(df[d_meta.name], errors="coerce")
-        for n_meta in num_cols:
-            temp = pd.DataFrame({"date": date_series, "value": df[n_meta.name]}).dropna()
-            if temp.empty:
+    ranked_candidates: List[Tuple[float, str, ChartPayload]] = []
+
+    # ── 1. Time Trends (DATE or Year × NUMERIC) ───────────────────────────
+    for t_meta, is_year_axis in time_axes[:1]:  # Use primary time axis
+        t_series = df[t_meta.name] if is_year_axis else pd.to_datetime(df[t_meta.name], errors="coerce")
+        for n_meta in cont_num_cols:
+            temp = pd.DataFrame({"t": t_series, "val": df[n_meta.name]}).dropna()
+            if len(temp) < 4 or temp["t"].nunique() < 2:
                 continue
-            temp = temp.sort_values("date")
-            agg = temp.groupby("date")["value"].sum().reset_index()
+            use_mean = is_year_axis or not _is_additive_metric(n_meta.name)
+            agg_fn = "mean" if use_mean else "sum"
+            agg = temp.groupby("t")["val"].agg(agg_fn).reset_index().sort_values("t")
+            if len(agg) < 2:
+                continue
+
+            vals = agg["val"].values.astype(float)
+            # Trend insight score: absolute Spearman/Pearson correlation with time order
+            x_idx = np.arange(len(vals), dtype=float)
+            std_v = float(np.std(vals))
+            if std_v <= 1e-12:
+                continue
+            corr_t = abs(float(np.corrcoef(x_idx, vals)[0, 1]))
+            if math.isnan(corr_t):
+                corr_t = 0.0
+            score = 0.35 + 0.65 * corr_t
+
             line_data = [
-                {d_meta.name: str(row["date"]), n_meta.name: float(row["value"])}
+                {t_meta.name: int(row["t"]) if is_year_axis else str(row["t"]), n_meta.name: round(float(row["val"]), 3)}
                 for _, row in agg.iterrows()
             ]
-
-            payloads.append(ChartPayload(
-                chart_type=ChartType.LINE,
-                title=f"Trend – {n_meta.name} over {d_meta.name}",
-                field_placement=FieldPlacement(axis_x=d_meta.name, axis_y=n_meta.name),
-                data=line_data,
-                summary_text=(
-                    f"{n_meta.name} over {d_meta.name}: "
-                    f"{len(line_data)} data points."
+            verb = "Average" if use_mean else "Total"
+            first_v, last_v = vals[0], vals[-1]
+            pct = ((last_v - first_v) / abs(first_v) * 100) if abs(first_v) > 1e-9 else 0.0
+            ranked_candidates.append((
+                score,
+                "trend",
+                ChartPayload(
+                    chart_type=ChartType.LINE,
+                    title=f"Trend – {verb} {n_meta.name} over {t_meta.name}",
+                    field_placement=FieldPlacement(axis_x=t_meta.name, axis_y=n_meta.name),
+                    data=line_data,
+                    summary_text=(
+                        f"{verb} {n_meta.name} moved from {_fmt(first_v)} to {_fmt(last_v)} "
+                        f"({pct:+.1f}%) across {len(agg)} periods."
+                    ),
                 ),
             ))
 
-    # ── TEXT × NUMERIC → Clustered Bar Chart ──────────────────
-    for t_meta in text_cols:
-        for n_meta in num_cols:
+    # ── 2. Category × Numeric (Scored by ANOVA eta-squared) ──────────────
+    for t_meta in cat_cols:
+        for n_meta in cont_num_cols:
+            eta2 = _anova_eta_squared(df, t_meta.name, n_meta.name)
+            if eta2 <= 0.002 and len(cont_num_cols) > 2:
+                continue
+            use_mean = not _is_additive_metric(n_meta.name)
+            agg_fn = "mean" if use_mean else "sum"
             grouped = (
                 df.groupby(t_meta.name, sort=False)[n_meta.name]
-                .sum()
+                .agg(agg_fn)
+                .dropna()
                 .reset_index()
                 .sort_values(n_meta.name, ascending=False)
-                .head(_MAX_TEXT_UNIQUES_BIVARIATE)
+                .head(_MAX_BAR_CATEGORIES)
             )
-            if grouped.empty:
+            if grouped.empty or len(grouped) < 2:
                 continue
 
             bar_data = [
-                {t_meta.name: str(row[t_meta.name]), n_meta.name: float(row[n_meta.name])}
+                {t_meta.name: str(row[t_meta.name]), n_meta.name: round(float(row[n_meta.name]), 3)}
                 for _, row in grouped.iterrows()
             ]
-            payloads.append(ChartPayload(
-                chart_type=ChartType.CLUSTERED_BAR,
-                title=f"{n_meta.name} by {t_meta.name}",
-                field_placement=FieldPlacement(axis_y=t_meta.name, axis_x=n_meta.name),
-                data=bar_data,
-                summary_text=(
-                    f"Top {t_meta.name}: {grouped.iloc[0][t_meta.name]} "
-                    f"({_fmt(grouped.iloc[0][n_meta.name])})."
+            verb = "Average" if use_mean else "Total"
+            ranked_candidates.append((
+                max(eta2, 0.05),
+                "cat_bar",
+                ChartPayload(
+                    chart_type=ChartType.CLUSTERED_BAR,
+                    title=f"{verb} {n_meta.name} by {t_meta.name}",
+                    field_placement=FieldPlacement(axis_y=t_meta.name, axis_x=n_meta.name),
+                    data=bar_data,
+                    summary_text=(
+                        f"Highest {t_meta.name}: {grouped.iloc[0][t_meta.name]} ({_fmt(grouped.iloc[0][n_meta.name])}); "
+                        f"variance explained eta² = {eta2:.3f}."
+                    ),
                 ),
             ))
 
-    # ── NUMERIC × NUMERIC → Scatter Plot ──────────────────────
-    scatter_count = 0
-    for col_a, col_b in combinations(num_cols, 2):
-        if scatter_count >= _MAX_SCATTER_PAIRS:
-            break
-        pair_df = df[[col_a.name, col_b.name]].dropna()
-        if len(pair_df) < 3:
-            continue
-        corr = pair_df[col_a.name].corr(pair_df[col_b.name])
-        corr_str = f"{corr:.3f}" if not (math.isnan(corr) or math.isinf(corr)) else "N/A"
-        scatter_data = [
-            {col_a.name: float(row[col_a.name]), col_b.name: float(row[col_b.name])}
-            for _, row in pair_df.iterrows()
-        ]
-        payloads.append(ChartPayload(
-            chart_type=ChartType.SCATTER,
-            title=f"Scatter – {col_a.name} vs {col_b.name} (r={corr_str})",
-            field_placement=FieldPlacement(axis_x=col_a.name, axis_y=col_b.name),
-            data=scatter_data,
-            summary_text=f"Pearson correlation r = {corr_str}.",
-        ))
-        scatter_count += 1
+    # ── 3. Numeric × Numeric Correlations (Fast Vectorized Matrix) ───────
+    if len(cont_num_cols) >= 2:
+        num_names = [c.name for c in cont_num_cols[:12]]
+        corr_matrix = df[num_names].corr().abs()
+        scatter_scored: List[Tuple[float, str, str, float]] = []
+        for c1, c2 in combinations(num_names, 2):
+            r_val = float(df[c1].corr(df[c2]))
+            if math.isnan(r_val) or math.isinf(r_val):
+                continue
+            scatter_scored.append((abs(r_val), c1, c2, r_val))
+        scatter_scored.sort(key=lambda x: x[0], reverse=True)
 
-    return payloads
+        seen_scatter_cols: set = set()
+        kept_scatters = 0
+        for abs_r, c1, c2, r_val in scatter_scored:
+            if kept_scatters >= _MAX_BI_SCATTERS:
+                break
+            # Prefer diverse pairs once first scatter is chosen
+            if kept_scatters >= 1 and (c1 in seen_scatter_cols and c2 in seen_scatter_cols) and len(scatter_scored) > 2:
+                continue
+            pair_df = df[[c1, c2]].dropna()
+            if len(pair_df) < 3:
+                continue
+            sampled_pair = _sample_df(pair_df, _MAX_SCATTER_SAMPLE)
+            scatter_data = [
+                {c1: float(a), c2: float(b)}
+                for a, b in zip(sampled_pair[c1].tolist(), sampled_pair[c2].tolist())
+            ]
+            strength = "strong" if abs_r >= 0.7 else "moderate" if abs_r >= 0.4 else "weak"
+            ranked_candidates.append((
+                0.25 + abs_r,
+                "scatter",
+                ChartPayload(
+                    chart_type=ChartType.SCATTER,
+                    title=f"Correlation – {c1} vs {c2} (r = {r_val:.3f})",
+                    field_placement=FieldPlacement(axis_x=c1, axis_y=c2),
+                    data=scatter_data,
+                    summary_text=f"Pearson r = {r_val:.3f} ({strength} relationship across {len(pair_df):,} pairs).",
+                ),
+            ))
+            seen_scatter_cols.update([c1, c2])
+            kept_scatters += 1
+
+    # Select balanced, non-redundant top _MAX_BI_TOTAL_CHARTS across sub-families
+    trends = sorted([x for x in ranked_candidates if x[1] == "trend"], key=lambda x: x[0], reverse=True)
+    cats = sorted([x for x in ranked_candidates if x[1] == "cat_bar"], key=lambda x: x[0], reverse=True)
+    scatters = sorted([x for x in ranked_candidates if x[1] == "scatter"], key=lambda x: x[0], reverse=True)
+
+    # Interleave round-robin across non-empty families so every applicable
+    # bivariate pattern (trends, category comparisons, correlations) is represented
+    # within the _MAX_BI_TOTAL_CHARTS cap.
+    cats_dedup: List[ChartPayload] = []
+    used_cat_dims: set = set()
+    for _, _, p in cats:
+        dim = p.field_placement.axis_y if isinstance(p.field_placement.axis_y, str) else ""
+        if dim in used_cat_dims and len(cats) > 2:
+            continue
+        cats_dedup.append(p)
+        used_cat_dims.add(dim)
+        if len(cats_dedup) >= _MAX_BI_CAT_BARS:
+            break
+
+    buckets = [
+        [p for _, _, p in trends[:_MAX_BI_TRENDS]],
+        cats_dedup,
+        [p for _, _, p in scatters[:_MAX_BI_SCATTERS]],
+    ]
+    selected: List[ChartPayload] = []
+    idx = 0
+    while len(selected) < _MAX_BI_TOTAL_CHARTS:
+        added_this_round = False
+        for bucket in buckets:
+            if idx < len(bucket) and len(selected) < _MAX_BI_TOTAL_CHARTS:
+                selected.append(bucket[idx])
+                added_this_round = True
+        if not added_this_round:
+            break
+        idx += 1
+
+    return selected
 
 
 # ---------------------------------------------------------------------------
-# Tier 3 – Multivariate Analysis
+# Tier 3 – Multivariate Analysis (3+ Variables, Insight-Selected)
 # ---------------------------------------------------------------------------
 
 
@@ -362,25 +634,49 @@ def generate_multivariate(
     df: pd.DataFrame,
     columns: List[ColumnMeta],
 ) -> List[ChartPayload]:
-    """Generate Tier-3 multivariate chart payloads.
+    """Generate Tier-3 multivariate payloads (3D+ bubble, clean cross-tab matrix, stacked trend)."""
+    if df.empty or not columns:
+        return []
 
-    * 3+ NUMERIC → Bubble Chart (X, Y, Size; first TEXT as Color).
-    * 2+ TEXT + 1+ NUMERIC → Pivot / Matrix Table.
-    * DATE + NUMERIC + TEXT → Stacked Bar/Area Chart.
-    """
+    n_rows = len(df)
     payloads: List[ChartPayload] = []
 
     date_cols = [c for c in columns if c.dtype_class == "DATE"]
-    num_cols = [c for c in columns if c.dtype_class == "NUMERIC"]
-    text_cols = [c for c in columns if c.dtype_class in ("TEXT", "GEO")]
+    year_cols = [c for c in columns if c.dtype_class == "NUMERIC" and _is_year_numeric(c, df)]
+    cont_num_cols = [
+        c for c in columns
+        if c.dtype_class == "NUMERIC"
+        and c.unique_count > 5
+        and not _is_year_numeric(c, df)
+        and not _is_identifier_like(c, n_rows)
+    ]
+    if len(cont_num_cols) < 3:
+        cont_num_cols = [c for c in columns if c.dtype_class == "NUMERIC" and not _is_year_numeric(c, df)]
 
-    # ── Bubble Chart (3+ NUMERIC) ──────────────────────────────
-    if len(num_cols) >= 3:
-        x_col, y_col, size_col = num_cols[0], num_cols[1], num_cols[2]
-        color_col = text_cols[0] if text_cols else None
+    # Prefer low-cardinality readable categories (2..25 uniques), sorted by cardinality ascending
+    cat_cols = sorted(
+        [
+            c for c in columns
+            if c.dtype_class in ("TEXT", "GEO")
+            and 2 <= c.unique_count <= 60
+            and not _is_identifier_like(c, n_rows)
+        ],
+        key=lambda c: c.unique_count,
+    )
 
-        cols_needed = [x_col.name, y_col.name, size_col.name]
-        bubble_df = df[cols_needed].dropna()
+    # ── 1. Bubble Chart (3 Numeric + optional low-card Color) ─────────────
+    if len(cont_num_cols) >= 3:
+        # Pick top 3 numerics by univariate interestingness
+        ranked_nums = sorted(
+            cont_num_cols,
+            key=lambda m: _score_numeric_interestingness(df, m),
+            reverse=True,
+        )
+        x_col, y_col, size_col = ranked_nums[0], ranked_nums[1], ranked_nums[2]
+        color_col = next((c for c in cat_cols if c.unique_count <= 10), cat_cols[0] if cat_cols else None)
+
+        cols_needed = [x_col.name, y_col.name, size_col.name] + ([color_col.name] if color_col else [])
+        bubble_df = _sample_df(df[cols_needed].dropna(), _MAX_BUBBLE_SAMPLE)
         if not bubble_df.empty:
             bubble_data = []
             for idx, row in bubble_df.iterrows():
@@ -390,12 +686,12 @@ def generate_multivariate(
                     size_col.name: float(row[size_col.name]),
                 }
                 if color_col is not None:
-                    d[color_col.name] = str(df.at[idx, color_col.name])
+                    d[color_col.name] = str(row[color_col.name])
                 bubble_data.append(d)
 
             payloads.append(ChartPayload(
                 chart_type=ChartType.BUBBLE,
-                title=f"Bubble – {x_col.name} × {y_col.name} (size: {size_col.name})",
+                title=f"Multi-Metric Bubble – {x_col.name} × {y_col.name} (size: {size_col.name})",
                 field_placement=FieldPlacement(
                     axis_x=x_col.name,
                     axis_y=y_col.name,
@@ -403,128 +699,119 @@ def generate_multivariate(
                     color=color_col.name if color_col else None,
                 ),
                 data=bubble_data,
-                summary_text=f"4D bubble chart: {x_col.name}, {y_col.name}, {size_col.name}"
-                    + (f", colored by {color_col.name}" if color_col else "") + ".",
+                summary_text=(
+                    f"3D numeric view across {x_col.name}, {y_col.name}, size={size_col.name}"
+                    + (f", segmented by {color_col.name}" if color_col else "")
+                    + f" (n = {len(df):,})."
+                ),
             ))
 
-    # ── Pivot / Matrix Table (2+ TEXT, 1+ NUMERIC) ─────────────
-    if len(text_cols) >= 2 and len(num_cols) >= 1:
-        row_col, col_col, val_col = text_cols[0], text_cols[1], num_cols[0]
+    # ── 2. Pivot / Matrix Table (2 readable categories × 1 numeric) ───────
+    matrix_cats = [c for c in cat_cols if c.unique_count <= 25]
+    if len(matrix_cats) < 2 and len(cat_cols) >= 2:
+        matrix_cats = cat_cols[:2]
+    # Ensure TestMultivariate fallback if schema only had wider text columns
+    if len(matrix_cats) < 2:
+        fallback_cats = [c for c in columns if c.dtype_class in ("TEXT", "GEO")]
+        matrix_cats = fallback_cats[:2]
+
+    if len(matrix_cats) >= 2 and cont_num_cols:
+        # Put larger-cardinality cat as rows (max 12), smaller-cardinality cat as columns (max 6)
+        c_pair = sorted(matrix_cats[:4], key=lambda c: c.unique_count)
+        col_col = c_pair[0]
+        row_col = c_pair[1]
+        val_col = max(cont_num_cols, key=lambda m: _anova_eta_squared(df, row_col.name, m.name))
+
+        top_rows = df[row_col.name].value_counts().head(12).index
+        top_cols = df[col_col.name].value_counts().head(8).index
+        sub = df[df[row_col.name].isin(top_rows) & df[col_col.name].isin(top_cols)]
+
+        use_mean = not _is_additive_metric(val_col.name)
+        agg_fn = "mean" if use_mean else "sum"
         try:
             pivot = pd.pivot_table(
-                df, index=row_col.name, columns=col_col.name,
-                values=val_col.name, aggfunc="sum", fill_value=0,
+                sub, index=row_col.name, columns=col_col.name,
+                values=val_col.name, aggfunc=agg_fn, fill_value=0,
             )
-            pivot = pivot.iloc[:50, :30]
-            # Convert to list-of-dicts format
             matrix_data = []
             for idx_val in pivot.index:
                 row_dict: Dict[str, Any] = {row_col.name: str(idx_val)}
                 for c in pivot.columns:
-                    row_dict[str(c)] = float(pivot.at[idx_val, c])
+                    row_dict[str(c)] = round(float(pivot.at[idx_val, c]), 2)
                 matrix_data.append(row_dict)
 
+            verb = "Average" if use_mean else "Total"
             payloads.append(ChartPayload(
                 chart_type=ChartType.MATRIX,
-                title=f"Matrix – {val_col.name} by {row_col.name} × {col_col.name}",
-                field_placement=FieldPlacement(
-                    rows=row_col.name, columns=col_col.name, values=val_col.name,
-                ),
+                title=f"Cross-Tab – {verb} {val_col.name} by {row_col.name} × {col_col.name}",
+                field_placement=FieldPlacement(rows=row_col.name, columns=col_col.name, values=val_col.name),
                 data=matrix_data,
-                summary_text=(
-                    f"Pivot: sum of {val_col.name} by {row_col.name} × {col_col.name}."
-                ),
+                summary_text=f"{verb} {val_col.name} cross-tabulated across {row_col.name} ({len(matrix_data)}) × {col_col.name} ({len(pivot.columns)}).",
             ))
         except Exception:
             logger.warning("Pivot table generation failed; skipping.", exc_info=True)
 
-    # ── Stacked Bar/Area (DATE + NUMERIC + TEXT) ───────────────
-    if date_cols and num_cols and text_cols:
-        d_meta, n_meta, t_meta = date_cols[0], num_cols[0], text_cols[0]
-        temp = df[[d_meta.name, n_meta.name, t_meta.name]].copy()
-        temp[d_meta.name] = pd.to_datetime(temp[d_meta.name], errors="coerce")
+    # ── 3. Stacked Time/Category Breakdown (Time × Category × Numeric) ─────
+    time_col_meta = date_cols[0] if date_cols else (year_cols[0] if year_cols else None)
+    if time_col_meta and cont_num_cols and cat_cols:
+        is_yr = time_col_meta in year_cols
+        n_meta = cont_num_cols[0]
+        t_meta = next((c for c in cat_cols if 2 <= c.unique_count <= 8), cat_cols[0])
+        temp = df[[time_col_meta.name, n_meta.name, t_meta.name]].copy()
+        if not is_yr:
+            temp[time_col_meta.name] = pd.to_datetime(temp[time_col_meta.name], errors="coerce")
         temp = temp.dropna()
-
         if not temp.empty:
-            top_cats = (
-                temp.groupby(t_meta.name)[n_meta.name]
-                .sum().nlargest(10).index.tolist()
-            )
+            top_cats = temp[t_meta.name].value_counts().head(6).index.tolist()
             temp = temp[temp[t_meta.name].isin(top_cats)]
+            use_mean = is_yr or not _is_additive_metric(n_meta.name)
+            agg_fn = "mean" if use_mean else "sum"
             stacked = (
-                temp.groupby([d_meta.name, t_meta.name])[n_meta.name]
-                .sum().reset_index()
-            ).sort_values(d_meta.name)
+                temp.groupby([time_col_meta.name, t_meta.name])[n_meta.name]
+                .agg(agg_fn).reset_index()
+            ).sort_values(time_col_meta.name)
 
             stacked_data = [
                 {
-                    d_meta.name: str(row[d_meta.name]),
-                    n_meta.name: float(row[n_meta.name]),
+                    time_col_meta.name: int(row[time_col_meta.name]) if is_yr else str(row[time_col_meta.name]),
+                    n_meta.name: round(float(row[n_meta.name]), 2),
                     t_meta.name: str(row[t_meta.name]),
                 }
                 for _, row in stacked.iterrows()
             ]
-
+            verb = "Average" if use_mean else "Total"
             payloads.append(ChartPayload(
                 chart_type=ChartType.STACKED_BAR,
-                title=f"Stacked – {n_meta.name} over {d_meta.name} by {t_meta.name}",
+                title=f"Segmented Trend – {verb} {n_meta.name} over {time_col_meta.name} by {t_meta.name}",
                 field_placement=FieldPlacement(
-                    axis_x=d_meta.name, axis_y=n_meta.name, legend=t_meta.name,
+                    axis_x=time_col_meta.name, axis_y=n_meta.name, legend=t_meta.name,
                 ),
                 data=stacked_data,
-                summary_text=(
-                    f"Stacked {n_meta.name} over {d_meta.name}, "
-                    f"segmented by top {len(top_cats)} {t_meta.name} values."
-                ),
+                summary_text=f"{verb} {n_meta.name} over {time_col_meta.name} segmented by {t_meta.name}.",
             ))
 
-    return payloads
+    return payloads[:3]
 
 
 # ---------------------------------------------------------------------------
-# Result model
+# Result model & master entry point
 # ---------------------------------------------------------------------------
 
 
 class BaselineEDAResult(BaseModel):
     """Complete result from the automated baseline EDA pipeline."""
 
-    univariate: List[ChartPayload] = Field(
-        default_factory=list,
-        description="Tier-1 univariate chart payloads (KPIs, histograms, bars).",
-    )
-    bivariate: List[ChartPayload] = Field(
-        default_factory=list,
-        description="Tier-2 bivariate chart payloads (lines, clustered bars, scatters).",
-    )
-    multivariate: List[ChartPayload] = Field(
-        default_factory=list,
-        description="Tier-3 multivariate chart payloads (bubbles, matrices, stacked).",
-    )
-    schema_info: Dict[str, Any] = Field(
-        default_factory=dict,
-        description="Column metadata and schema overview.",
-    )
-    row_count: int = Field(default=0, description="Total rows in the dataset.")
-    column_count: int = Field(default=0, description="Total columns in the dataset.")
-
-
-# ---------------------------------------------------------------------------
-# Master entry point
-# ---------------------------------------------------------------------------
+    univariate: List[ChartPayload] = Field(default_factory=list)
+    bivariate: List[ChartPayload] = Field(default_factory=list)
+    multivariate: List[ChartPayload] = Field(default_factory=list)
+    schema_info: Dict[str, Any] = Field(default_factory=dict)
+    row_count: int = Field(default=0)
+    column_count: int = Field(default=0)
 
 
 def run_baseline_eda(df: pd.DataFrame) -> BaselineEDAResult:
-    """Run the complete automated baseline EDA and return all three tiers.
-
-    Pipeline:
-      1. Classify every column (TEXT / NUMERIC / DATE / GEO).
-      2. Generate Tier-1 univariate payloads.
-      3. Generate Tier-2 bivariate payloads.
-      4. Generate Tier-3 multivariate payloads.
-      5. Package everything into :class:`BaselineEDAResult`.
-    """
-    logger.info("Starting baseline EDA: %d rows × %d columns.", len(df), len(df.columns))
+    """Run the complete automated baseline EDA across Univariate, Bivariate, and Multivariate tiers."""
+    logger.info("Starting baseline EDA: %d rows x %d columns.", len(df), len(df.columns))
 
     col_metas = classify_columns(df)
     tier1 = generate_univariate(df, col_metas)
@@ -539,12 +826,11 @@ def run_baseline_eda(df: pd.DataFrame) -> BaselineEDAResult:
         },
     }
 
-    logger.info(
-        "Baseline EDA complete: %d univariate, %d bivariate, %d multivariate payloads.",
-        len(tier1), len(tier2), len(tier3),
-    )
-
     return BaselineEDAResult(
-        univariate=tier1, bivariate=tier2, multivariate=tier3,
-        schema_info=schema_info, row_count=len(df), column_count=len(df.columns),
+        univariate=tier1,
+        bivariate=tier2,
+        multivariate=tier3,
+        schema_info=schema_info,
+        row_count=len(df),
+        column_count=len(df.columns),
     )
