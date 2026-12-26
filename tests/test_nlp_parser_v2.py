@@ -256,3 +256,32 @@ class TestRegressionExistingPatterns:
         assert plan.agg.col == "Transit_Days"
         assert plan.agg.fn == "mean"
         assert "Carrier" in plan.group_by
+
+    def test_highest_total_revenue_by_category_keeps_sum_and_sorts_desc(self, profiler):
+        df_sales = pd.DataFrame({
+            "Category": ["Cloud Infra", "Cybersecurity", "DevOps", "AI Compute", "Analytics"] * 4,
+            "Revenue_USD": [1000.0 + i * 250.0 for i in range(20)],
+            "Customer_Rating": [4.1, 4.5, 3.9, 4.7, 4.3] * 4,
+        })
+        ctx = profiler.analyze_schema(df_sales)
+        prof = profiler.build_semantic_profile(ctx)
+        p = NLQueryParser(prof)
+
+        for q in (
+            "Which category has the highest total revenue?",
+            "Which category has the most total revenue?",
+            "Which category has the largest sum of revenue?",
+            "top category by total revenue",
+        ):
+            plan = p.parse(q, ctx)
+            assert plan.agg is not None, q
+            assert plan.agg.fn == "sum", f"{q} -> {plan.agg}"
+            assert plan.agg.col == "Revenue_USD", f"{q} -> {plan.agg}"
+            assert plan.group_by == ["Category"], f"{q} -> {plan.group_by}"
+            assert plan.sort is not None and plan.sort.desc is True, f"{q} -> {plan.sort}"
+
+        low_plan = p.parse("Which category has the lowest average customer_rating?", ctx)
+        assert low_plan.agg is not None and low_plan.agg.fn == "mean"
+        assert low_plan.agg.col == "Customer_Rating"
+        assert low_plan.group_by == ["Category"]
+        assert low_plan.sort is not None and low_plan.sort.desc is False

@@ -412,8 +412,12 @@ class TestSecurityAndAsyncGemini:
         assert cors_mw
         assert cors_mw[0].kwargs.get("allow_credentials") is False
 
-    def test_gemini_fallback_invoked_only_with_key_and_runs_async(self, client: TestClient, monkeypatch):
-        raw = "Department,Cost\nCardiology,500\nOncology,900\n".encode("utf-8")
+    def test_gemini_active_planning_and_visible_error_fallback(self, client: TestClient, monkeypatch, capsys):
+        import httpx
+        from app.core.nlp_parser import try_gemini_query_plan
+        from app.core.schema_profiler import SchemaProfiler
+
+        raw = "Department,Cost,Category\nCardiology,500,A\nOncology,900,B\n".encode("utf-8")
         assert client.post(
             "/api/upload",
             headers={"X-Session-ID": "s-gem"},
@@ -424,15 +428,28 @@ class TestSecurityAndAsyncGemini:
 
         async def fake_gemini(question, ctx):
             calls.append(question)
-            return QueryPlan(
-                operation=OperationType.AGGREGATION,
-                group_by=["Department"],
-                agg={"col": "Cost", "fn": "sum"},
+            if "unmapped" in question:
+                return (
+                    QueryPlan(
+                        operation=OperationType.AGGREGATION,
+                        group_by=["Department"],
+                        agg={"col": "Cost", "fn": "sum"},
+                    ),
+                    None,
+                )
+            return (
+                QueryPlan(
+                    operation=OperationType.AGGREGATION,
+                    group_by=["Category"],
+                    agg={"col": "Cost", "fn": "sum"},
+                    sort={"by": "Cost", "desc": True},
+                ),
+                None,
             )
 
         monkeypatch.setattr(main_module, "try_gemini_query_plan", fake_gemini)
 
-        # Without GEMINI_API_KEY: zero Gemini calls, unrecognized query raises 422 cleanly
+        # 1. Without GEMINI_API_KEY: zero Gemini calls, engine_used='local', unrecognized query raises 422 cleanly
         monkeypatch.delenv("GEMINI_API_KEY", raising=False)
         r_no_key = client.post(
             "/api/query",
@@ -442,13 +459,137 @@ class TestSecurityAndAsyncGemini:
         assert r_no_key.status_code == 422
         assert len(calls) == 0
 
-        # With GEMINI_API_KEY: fallback runs asynchronously and returns deterministic result
+        r_local = client.post(
+            "/api/query",
+            headers={"X-Session-ID": "s-gem"},
+            json={"question": "total cost by department"},
+        )
+        assert r_local.status_code == 200
+        assert r_local.json()["engine_used"] == "local"
+        assert len(calls) == 0
+
+        # 2. With GEMINI_API_KEY: Gemini is actively called on EVERY /api/query (even clear queries)
         monkeypatch.setenv("GEMINI_API_KEY", "dummy-test-key")
+        r_active = client.post(
+            "/api/query",
+            headers={"X-Session-ID": "s-gem"},
+            json={"question": "Which category has the highest total cost?"},
+        )
+        assert r_active.status_code == 200
+        assert calls == ["Which category has the highest total cost?"]
+        assert r_active.json()["engine_used"] == "gemini"
+        assert "engine_note" not in r_active.json()
+
         r_with_key = client.post(
             "/api/query",
             headers={"X-Session-ID": "s-gem"},
             json={"question": "xyzzy unmapped phrase"},
         )
         assert r_with_key.status_code == 200
-        assert calls == ["xyzzy unmapped phrase"]
+        assert r_with_key.json()["engine_used"] == "gemini"
         assert "Oncology" in r_with_key.json()["summary"]
+
+        # 3. Real try_gemini_query_plan unit tests with mocked httpx.AsyncClient:
+        #    a) verifies x-goog-api-key header, model endpoint, fenced JSON stripping, val->value & sort_desc mapping
+        #    b) verifies HTTP 400 / error logs [GEMINI ERROR] and returns (None, reason) for local fallback
+        import asyncio
+        import pandas as pd
+
+        df_prof = pd.DataFrame({
+            "Department": ["Cardiology", "Oncology", "Neurology"] * 4,
+            "Cost": [100.0 + i for i in range(12)],
+        })
+        ctx = SchemaProfiler().analyze_schema(df_prof)
+
+        captured_reqs = []
+        mode = {"status": 200}
+
+        class MockAsyncClient:
+            def __init__(self, *args, **kwargs):
+                self.timeout = kwargs.get("timeout")
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def post(self, url, headers=None, json=None):
+                captured_reqs.append({"url": url, "headers": headers, "json": json, "timeout": self.timeout})
+                if mode["status"] != 200:
+                    return httpx.Response(mode["status"], text='{"error":{"message":"API key not valid"}}')
+                fenced = (
+                    "```json\n"
+                    '{"operation": "AGGREGATION", "aggregations": [{"fn": "SUM", "column": "Cost"}], '
+                    '"group_by": ["Department"], "filters": [{"col": "Department", "op": "IN", "val": ["Cardiology", "Oncology"]}], '
+                    '"sort_desc": true, "limit": 5}\n'
+                    "```"
+                )
+                return httpx.Response(
+                    200,
+                    json={"candidates": [{"content": {"parts": [{"text": fenced}]}}]},
+                )
+
+        monkeypatch.setattr(httpx, "AsyncClient", MockAsyncClient)
+        monkeypatch.delenv("GEMINI_MODEL", raising=False)
+
+        plan_ok, err_ok = asyncio.run(try_gemini_query_plan("compare Cardiology and Oncology total cost", ctx))
+        assert err_ok is None
+        assert plan_ok is not None
+        assert plan_ok.agg.fn.value == "sum" and plan_ok.filter[0].op.value == "in"
+        assert plan_ok.filter[0].value == ["Cardiology", "Oncology"]
+        assert plan_ok.sort is not None and plan_ok.sort.desc is True
+        assert captured_reqs[0]["headers"]["x-goog-api-key"] == "dummy-test-key"
+        assert "models/gemini-2.5-pro:generateContent" in captured_reqs[0]["url"]
+        assert captured_reqs[0]["timeout"] == 25.0
+        sent_prompt = captured_reqs[0]["json"]["contents"][0]["parts"][0]["text"]
+        assert "FilterCondition" in sent_prompt and "AggregationSpec" in sent_prompt
+        assert "Billing_Amount_INR" in sent_prompt and "Hospital_Branch" in sent_prompt
+
+        # Verify casing/alias normalization for AVG -> mean & direct QueryPlan schema compatibility
+        from app.core.nlp_parser import _GEMINI_FEW_SHOT_EXAMPLES, _normalize_gemini_plan_payload
+
+        for _, ex_plan in _GEMINI_FEW_SHOT_EXAMPLES:
+            QueryPlan.model_validate(ex_plan)
+
+        avg_norm = _normalize_gemini_plan_payload({
+            "operation": "AGGREGATION",
+            "agg": {"col": "Cost", "fn": "AVG"},
+            "groupBy": "Department",
+            "filter": [{"col": "Department", "op": "IN", "value": ["Cardiology"]}],
+            "sort": {"col": "Cost", "order": "desc"},
+        })
+        avg_plan = QueryPlan.model_validate(avg_norm)
+        assert avg_plan.agg.fn.value == "mean" and avg_plan.group_by == ["Department"]
+        assert avg_plan.sort is not None and avg_plan.sort.by == "Cost" and avg_plan.sort.desc is True
+
+        # Force HTTP 400 error and check [GEMINI ERROR] output + graceful local fallback via /api/query
+        mode["status"] = 400
+        plan_err, err_msg = asyncio.run(try_gemini_query_plan("total cost by department", ctx))
+        assert plan_err is None and err_msg is not None and "400" in err_msg
+        out = capsys.readouterr().out
+        assert "[GEMINI ERROR]" in out and "400" in out
+
+        # Unpatch main_module.try_gemini_query_plan so /api/query uses real function hitting mocked HTTP 400
+        monkeypatch.setattr(main_module, "try_gemini_query_plan", try_gemini_query_plan)
+        r_fallback = client.post(
+            "/api/query",
+            headers={"X-Session-ID": "s-gem"},
+            json={"question": "total cost by department"},
+        )
+        assert r_fallback.status_code == 200
+        fb_body = r_fallback.json()
+        assert fb_body["engine_used"] == "local"
+        assert "400" in (fb_body.get("engine_note") or "")
+
+    def test_startup_log_reflects_gemini_env(self, monkeypatch, capsys):
+        monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+        with TestClient(app):
+            pass
+        assert "[STARTUP] No GEMINI_API_KEY set (local deterministic mode)" in capsys.readouterr().out
+
+        monkeypatch.setenv("GEMINI_API_KEY", "dummy-key")
+        monkeypatch.delenv("GEMINI_MODEL", raising=False)
+        with TestClient(app):
+            pass
+        assert "[STARTUP] GEMINI_API_KEY detected (model=gemini-2.5-pro)" in capsys.readouterr().out

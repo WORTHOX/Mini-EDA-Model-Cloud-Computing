@@ -1262,28 +1262,36 @@
             return fetch(url, { ...options, headers });
         }
 
-        // Base Plotly Layout Tokens
-        const COCKPIT_PLOTLY_LAYOUT = {
-            paper_bgcolor: 'transparent',
-            plot_bgcolor: 'transparent',
-            font: { color: '#9c9992', family: 'JetBrains Mono, monospace', size: 11 },
-            margin: { t: 28, r: 20, b: 48, l: 56 },
-            xaxis: {
-                gridcolor: '#272930',
-                zerolinecolor: '#272930',
-                linecolor: '#272930',
-                tickfont: { color: '#9c9992', size: 10, family: 'JetBrains Mono, monospace' }
-            },
-            yaxis: {
-                gridcolor: '#272930',
-                zerolinecolor: '#272930',
-                linecolor: '#272930',
-                tickfont: { color: '#9c9992', size: 10, family: 'JetBrains Mono, monospace' }
-            },
-            colorway: ['#4285f4', '#4cc9f0', '#4ade80', '#ffb020', '#ff6b4a', '#a78bfa', '#f84464', '#fbbc04'],
-            showlegend: false,
-            autosize: true,
-        };
+        function createCockpitLayout(overrides = {}) {
+            const { xaxis, yaxis, margin, legend, ...rest } = overrides;
+            return {
+                paper_bgcolor: 'transparent',
+                plot_bgcolor: 'transparent',
+                font: { color: '#9c9992', family: 'JetBrains Mono, monospace', size: 11 },
+                margin: { t: 28, r: 20, b: 48, l: 56, ...(margin || {}) },
+                xaxis: {
+                    gridcolor: '#272930',
+                    zerolinecolor: '#272930',
+                    linecolor: '#272930',
+                    tickfont: { color: '#9c9992', size: 10, family: 'JetBrains Mono, monospace' },
+                    automargin: true,
+                    ...(xaxis || {}),
+                },
+                yaxis: {
+                    gridcolor: '#272930',
+                    zerolinecolor: '#272930',
+                    linecolor: '#272930',
+                    tickfont: { color: '#9c9992', size: 10, family: 'JetBrains Mono, monospace' },
+                    automargin: true,
+                    ...(yaxis || {}),
+                },
+                colorway: ['#4285f4', '#4cc9f0', '#4ade80', '#ffb020', '#ff6b4a', '#a78bfa', '#f84464', '#fbbc04'],
+                showlegend: false,
+                autosize: true,
+                ...(legend ? { legend: { ...legend } } : {}),
+                ...rest,
+            };
+        }
 
         const COCKPIT_PLOTLY_CONFIG = { responsive: true, displayModeBar: false };
 
@@ -1680,9 +1688,21 @@
                 : 'None';
             const rowsMatched = res.total_rows_matched || (res.chart_payload?.data?.length || 0);
 
+            const isGemini = String(res.engine_used || '').toLowerCase() === 'gemini';
+            const engineLabel = isGemini ? 'ENGINE: GEMINI' : 'ENGINE: LOCAL';
+            const engineColor = isGemini ? 'var(--accent-green)' : 'var(--accent-blue)';
+            const engineBorder = isGemini ? 'rgba(74, 222, 128, 0.4)' : 'rgba(66, 133, 244, 0.4)';
+            const engineBg = isGemini ? 'rgba(74, 222, 128, 0.12)' : 'rgba(66, 133, 244, 0.12)';
+            const noteBadge = res.engine_note
+                ? `<span style="color:var(--border-line);">|</span><span class="meta-pill" style="color:var(--accent-gold); border-color:rgba(255,176,32,0.35);" title="${escapeHtml(res.engine_note)}">NOTE: <strong>${escapeHtml(res.engine_note)}</strong></span>`
+                : '';
+
             const metaBar = document.createElement('div');
             metaBar.className = 'telemetry-meta-bar';
             metaBar.innerHTML = `
+                <span class="meta-pill" style="color:${engineColor}; border:1px solid ${engineBorder}; background:${engineBg}; font-weight:700; padding:2px 8px; border-radius:var(--radius-xs);">${engineLabel}</span>
+                ${noteBadge}
+                <span style="color:var(--border-line);">|</span>
                 <span class="meta-pill">COLUMNS USED: <strong>${colsUsed}</strong></span>
                 <span style="color:var(--border-line);">|</span>
                 <span class="meta-pill">FILTERS: <strong>${filterText}</strong></span>
@@ -1774,81 +1794,247 @@
             }
         }
 
-        function renderBar(el, data, fp, orientation) {
-            const keys = Object.keys(data[0]);
-            const colA = fp.axis_x || keys[0];
-            const colB = fp.axis_y || keys[1] || keys[0];
-            // Pick numeric vs categorical column reliably regardless of placement order
-            const aIsNum = typeof data[0][colA] === 'number';
-            const bIsNum = typeof data[0][colB] === 'number';
-            let catCol = colA, numCol = colB;
-            if (aIsNum && !bIsNum) {
-                numCol = colA; catCol = colB;
+        const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}(?:[T\s]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$/;
+
+        function isNumericColumn(data, col) {
+            if (!col || !data || !data.length) return false;
+            let seenNonNull = false;
+            for (const row of data) {
+                const v = row[col];
+                if (v === null || v === undefined || v === '') continue;
+                seenNonNull = true;
+                if (typeof v !== 'number' || !Number.isFinite(v)) return false;
             }
-            const trace = {
-                type: 'bar',
-                orientation,
-                x: orientation === 'h' ? data.map(r => r[numCol]) : data.map(r => r[catCol]),
-                y: orientation === 'h' ? data.map(r => r[catCol]) : data.map(r => r[numCol]),
-                marker: { color: '#4285f4' },
+            return seenNonNull;
+        }
+
+        function normalizeAxisX(rawValues, preferCategory = false) {
+            const nonNull = rawValues.filter(v => v !== null && v !== undefined && v !== '');
+            if (!nonNull.length) {
+                return { xType: 'category', values: rawValues.map(v => v == null ? '' : String(v)), isYearInt: false };
+            }
+            const allIsoDate = nonNull.every(v => typeof v === 'string' && ISO_DATE_RE.test(v.trim()));
+            if (allIsoDate) {
+                return {
+                    xType: 'date',
+                    values: rawValues.map(v => {
+                        if (v == null) return null;
+                        const s = String(v).trim();
+                        if (s.endsWith(' 00:00:00')) return s.slice(0, 10);
+                        return s.includes(' ') ? s.replace(' ', 'T') : s;
+                    }),
+                    isYearInt: false,
+                };
+            }
+            const allFiniteNum = nonNull.every(v => typeof v === 'number' && Number.isFinite(v));
+            if (allFiniteNum && !preferCategory) {
+                const isYearInt = nonNull.every(v => Number.isInteger(v) && v >= 1800 && v <= 2150);
+                return {
+                    xType: 'linear',
+                    values: rawValues.map(v => (typeof v === 'number' && Number.isFinite(v)) ? v : null),
+                    isYearInt,
+                };
+            }
+            return {
+                xType: 'category',
+                values: rawValues.map(v => v == null ? 'Unknown' : String(v)),
+                isYearInt: false,
             };
-            const layout = orientation === 'h'
-                ? { ...COCKPIT_PLOTLY_LAYOUT, margin: { ...COCKPIT_PLOTLY_LAYOUT.margin, l: 110 }, yaxis: { ...COCKPIT_PLOTLY_LAYOUT.yaxis, automargin: true } }
-                : { ...COCKPIT_PLOTLY_LAYOUT, xaxis: { ...COCKPIT_PLOTLY_LAYOUT.xaxis, automargin: true } };
-            Plotly.newPlot(el, [trace], layout, COCKPIT_PLOTLY_CONFIG);
+        }
+
+        function resolveBarAxes(data, fp, orientation) {
+            const keys = Object.keys(data[0] || {});
+            const candX = (fp.axis_x && keys.includes(fp.axis_x)) ? fp.axis_x : null;
+            const candY = (fp.axis_y && keys.includes(fp.axis_y)) ? fp.axis_y : null;
+
+            const colA = candX || keys.find(k => k !== candY) || keys[0];
+            const colB = candY || keys.find(k => k !== colA) || keys[1] || keys[0];
+
+            const aIsNum = isNumericColumn(data, colA);
+            const bIsNum = isNumericColumn(data, colB);
+
+            let catCol, numCol;
+            if (aIsNum && !bIsNum) {
+                numCol = colA;
+                catCol = colB;
+            } else if (bIsNum && !aIsNum) {
+                numCol = colB;
+                catCol = colA;
+            } else if (orientation === 'h') {
+                catCol = colB;
+                numCol = colA;
+            } else {
+                catCol = colA;
+                numCol = colB;
+            }
+            return { keys, catCol, numCol };
+        }
+
+        function renderBar(el, data, fp, orientation) {
+            const { keys, catCol, numCol } = resolveBarAxes(data, fp, orientation);
+            if (!catCol || !numCol) { renderTable(el, data); return; }
+
+            const colors = ['#4285f4', '#4cc9f0', '#4ade80', '#ffb020', '#ff6b4a', '#a78bfa'];
+            const legCol = fp.legend && keys.includes(fp.legend) && fp.legend !== catCol && fp.legend !== numCol ? fp.legend : null;
+
+            const traces = legCol
+                ? [...new Set(data.map(r => r[legCol]))].map((g, i) => {
+                    const sub = data.filter(r => r[legCol] === g);
+                    const catVals = sub.map(r => r[catCol] != null ? String(r[catCol]) : 'Unknown');
+                    const numVals = sub.map(r => { const n = Number(r[numCol]); return Number.isFinite(n) ? n : 0; });
+                    return {
+                        type: 'bar',
+                        orientation,
+                        name: String(g),
+                        x: orientation === 'h' ? numVals : catVals,
+                        y: orientation === 'h' ? catVals : numVals,
+                        marker: { color: colors[i % colors.length] },
+                    };
+                })
+                : [{
+                    type: 'bar',
+                    orientation,
+                    x: orientation === 'h'
+                        ? data.map(r => { const n = Number(r[numCol]); return Number.isFinite(n) ? n : 0; })
+                        : data.map(r => r[catCol] != null ? String(r[catCol]) : 'Unknown'),
+                    y: orientation === 'h'
+                        ? data.map(r => r[catCol] != null ? String(r[catCol]) : 'Unknown')
+                        : data.map(r => { const n = Number(r[numCol]); return Number.isFinite(n) ? n : 0; }),
+                    marker: { color: '#4285f4' },
+                }];
+
+            const catAxis = { type: 'category', categoryorder: 'trace', automargin: true };
+            if (orientation === 'h') catAxis.autorange = 'reversed';
+            const numAxis = { type: 'linear', rangemode: 'tozero', automargin: true };
+
+            const layout = createCockpitLayout(
+                orientation === 'h'
+                    ? {
+                        margin: { l: 80, r: 24, t: 24, b: 44 },
+                        barmode: legCol ? 'group' : undefined,
+                        showlegend: Boolean(legCol),
+                        xaxis: numAxis,
+                        yaxis: catAxis,
+                    }
+                    : {
+                        barmode: legCol ? 'group' : undefined,
+                        showlegend: Boolean(legCol),
+                        xaxis: catAxis,
+                        yaxis: numAxis,
+                    }
+            );
+            Plotly.newPlot(el, traces, layout, COCKPIT_PLOTLY_CONFIG);
         }
 
         function renderStackedBar(el, data, fp) {
-            const keys = Object.keys(data[0]);
-            const xCol = fp.axis_x || keys[0];
-            const yCol = fp.axis_y || keys[1] || keys[0];
-            const legCol = fp.legend || keys[2];
+            const keys = Object.keys(data[0] || {});
+            const xCol = (fp.axis_x && keys.includes(fp.axis_x)) ? fp.axis_x : keys[0];
+            const legCol = (fp.legend && keys.includes(fp.legend))
+                ? fp.legend
+                : (keys.find(k => k !== xCol && !isNumericColumn(data, k)) || keys[2]);
+            const yCol = (fp.axis_y && keys.includes(fp.axis_y))
+                ? fp.axis_y
+                : (keys.find(k => k !== xCol && k !== legCol && isNumericColumn(data, k)) || keys[1] || keys[0]);
+
             if (!legCol || data[0][legCol] === undefined) {
                 renderBar(el, data, fp, 'v');
                 return;
             }
+
+            const fullXInfo = normalizeAxisX(data.map(r => r[xCol]), true);
+            const xType = fullXInfo.xType === 'date' ? 'date' : 'category';
             const groups = [...new Set(data.map(r => r[legCol]))];
             const colors = ['#4285f4', '#4cc9f0', '#4ade80', '#ffb020', '#ff6b4a', '#a78bfa'];
+
+            const orderedCats = xType === 'category'
+                ? [...new Set(fullXInfo.values)]
+                : null;
+
             const traces = groups.map((g, i) => {
                 const sub = data.filter(r => r[legCol] === g);
+                const subX = normalizeAxisX(sub.map(r => r[xCol]), true).values;
                 return {
                     type: 'bar',
                     name: String(g),
-                    x: sub.map(r => r[xCol]),
-                    y: sub.map(r => r[yCol]),
+                    x: subX,
+                    y: sub.map(r => { const n = Number(r[yCol]); return Number.isFinite(n) ? n : 0; }),
                     marker: { color: colors[i % colors.length] },
                 };
             });
-            Plotly.newPlot(el, traces, { ...COCKPIT_PLOTLY_LAYOUT, barmode: 'stack', showlegend: true }, COCKPIT_PLOTLY_CONFIG);
+
+            const xaxisConfig = { type: xType, automargin: true };
+            if (xType === 'category' && orderedCats) {
+                xaxisConfig.categoryorder = 'array';
+                xaxisConfig.categoryarray = orderedCats;
+            }
+            const layout = createCockpitLayout({
+                barmode: 'stack',
+                showlegend: true,
+                legend: { font: { color: '#f3efe6', size: 10 }, orientation: 'h', y: -0.22 },
+                xaxis: xaxisConfig,
+                yaxis: { type: 'linear', rangemode: 'tozero', automargin: true },
+            });
+            Plotly.newPlot(el, traces, layout, COCKPIT_PLOTLY_CONFIG);
         }
 
         function renderLine(el, data, fp) {
-            const xCol = fp.axis_x || Object.keys(data[0])[0];
-            const yCol = fp.axis_y || Object.keys(data[0])[1] || Object.keys(data[0])[0];
+            const keys = Object.keys(data[0] || {});
+            const xCol = (fp.axis_x && keys.includes(fp.axis_x)) ? fp.axis_x : keys[0];
+            const yCol = (fp.axis_y && keys.includes(fp.axis_y))
+                ? fp.axis_y
+                : (keys.find(k => k !== xCol && isNumericColumn(data, k)) || keys[1] || keys[0]);
+
+            const validRows = data.filter(r => r[xCol] != null && r[yCol] != null && Number.isFinite(Number(r[yCol])));
+            if (!validRows.length) { renderTable(el, data); return; }
+
+            const xInfo = normalizeAxisX(validRows.map(r => r[xCol]), false);
+            const yVals = validRows.map(r => Number(r[yCol]));
+
+            const xaxisCfg = { type: xInfo.xType, automargin: true };
+            if (xInfo.xType === 'linear' && xInfo.isYearInt) {
+                xaxisCfg.tickformat = 'd';
+                const uniqYears = [...new Set(xInfo.values)];
+                if (uniqYears.length >= 2 && (Math.max(...uniqYears) - Math.min(...uniqYears)) <= 12) {
+                    xaxisCfg.dtick = 1;
+                }
+            }
+
             const trace = {
                 type: 'scatter',
-                mode: 'lines+markers',
-                x: data.map(r => r[xCol]),
-                y: data.map(r => r[yCol]),
+                mode: validRows.length > 150 ? 'lines' : 'lines+markers',
+                connectgaps: true,
+                x: xInfo.values,
+                y: yVals,
                 line: { color: '#4cc9f0', width: 2 },
                 marker: { size: 5, color: '#4cc9f0' },
             };
-            Plotly.newPlot(el, [trace], COCKPIT_PLOTLY_LAYOUT, COCKPIT_PLOTLY_CONFIG);
+            const layout = createCockpitLayout({
+                xaxis: xaxisCfg,
+                yaxis: { type: 'linear', automargin: true },
+            });
+            Plotly.newPlot(el, [trace], layout, COCKPIT_PLOTLY_CONFIG);
         }
 
         function renderArea(el, data, fp) {
-            const xCol = fp.axis_x || Object.keys(data[0])[0];
-            const yCol = fp.axis_y || Object.keys(data[0])[1] || Object.keys(data[0])[0];
+            const keys = Object.keys(data[0] || {});
+            const xCol = (fp.axis_x && keys.includes(fp.axis_x)) ? fp.axis_x : keys[0];
+            const yCol = (fp.axis_y && keys.includes(fp.axis_y)) ? fp.axis_y : (keys[1] || keys[0]);
+            const xInfo = normalizeAxisX(data.map(r => r[xCol]), false);
             const trace = {
                 type: 'scatter',
                 mode: 'lines',
                 fill: 'tozeroy',
-                x: data.map(r => r[xCol]),
-                y: data.map(r => r[yCol]),
+                connectgaps: true,
+                x: xInfo.values,
+                y: data.map(r => { const n = Number(r[yCol]); return Number.isFinite(n) ? n : null; }),
                 line: { color: '#a78bfa' },
                 fillcolor: 'rgba(167, 139, 250, 0.15)',
             };
-            Plotly.newPlot(el, [trace], COCKPIT_PLOTLY_LAYOUT, COCKPIT_PLOTLY_CONFIG);
+            const layout = createCockpitLayout({
+                xaxis: { type: xInfo.xType, automargin: true },
+                yaxis: { type: 'linear', automargin: true },
+            });
+            Plotly.newPlot(el, [trace], layout, COCKPIT_PLOTLY_CONFIG);
         }
 
         function renderScatter(el, data, fp) {
@@ -1861,7 +2047,7 @@
                 y: data.map(r => r[yCol]),
                 marker: { color: '#ff6b4a', size: 7, opacity: 0.8 },
             };
-            Plotly.newPlot(el, [trace], COCKPIT_PLOTLY_LAYOUT, COCKPIT_PLOTLY_CONFIG);
+            Plotly.newPlot(el, [trace], createCockpitLayout(), COCKPIT_PLOTLY_CONFIG);
         }
 
         function renderBubble(el, data, fp) {
@@ -1882,7 +2068,7 @@
                     line: { width: 1, color: '#ffffff' }
                 },
             };
-            Plotly.newPlot(el, [trace], COCKPIT_PLOTLY_LAYOUT, COCKPIT_PLOTLY_CONFIG);
+            Plotly.newPlot(el, [trace], createCockpitLayout(), COCKPIT_PLOTLY_CONFIG);
         }
 
         function renderHistogram(el, data, fp) {
@@ -1893,7 +2079,7 @@
                 marker: { color: '#ffb020' },
                 nbinsx: 25,
             };
-            Plotly.newPlot(el, [trace], COCKPIT_PLOTLY_LAYOUT, COCKPIT_PLOTLY_CONFIG);
+            Plotly.newPlot(el, [trace], createCockpitLayout(), COCKPIT_PLOTLY_CONFIG);
         }
 
         function renderPie(el, data, fp, isDonut) {
@@ -1907,7 +2093,7 @@
                 marker: { colors: ['#4285f4', '#4cc9f0', '#4ade80', '#ffb020', '#ff6b4a', '#a78bfa', '#f84464'] },
                 textfont: { color: '#f3efe6', family: 'JetBrains Mono, monospace' },
             };
-            Plotly.newPlot(el, [trace], { ...COCKPIT_PLOTLY_LAYOUT, showlegend: true }, COCKPIT_PLOTLY_CONFIG);
+            Plotly.newPlot(el, [trace], createCockpitLayout({ showlegend: true }), COCKPIT_PLOTLY_CONFIG);
         }
 
         function renderKPIBlock(el, data, fp, title) {
@@ -1928,11 +2114,11 @@
             const valCol = (fp && fp.color) || Object.keys(data[0])[1] || Object.keys(data[0])[0];
             const trace = {
                 type: 'bar',
-                x: data.map(r => r[locCol]),
-                y: data.map(r => r[valCol]),
+                x: data.map(r => r[locCol] != null ? String(r[locCol]) : 'Unknown'),
+                y: data.map(r => { const n = Number(r[valCol]); return Number.isFinite(n) ? n : 0; }),
                 marker: { color: '#4ade80' },
             };
-            Plotly.newPlot(el, [trace], COCKPIT_PLOTLY_LAYOUT, COCKPIT_PLOTLY_CONFIG);
+            Plotly.newPlot(el, [trace], createCockpitLayout({ xaxis: { type: 'category', automargin: true }, yaxis: { type: 'linear', rangemode: 'tozero', automargin: true } }), COCKPIT_PLOTLY_CONFIG);
         }
 
         function renderTable(el, data) {
@@ -1957,13 +2143,7 @@
         function renderGenericBar(el, data, fp) {
             const keys = Object.keys(data[0]);
             if (keys.length < 2) { renderTable(el, data); return; }
-            const trace = {
-                type: 'bar',
-                x: data.map(r => r[keys[0]]),
-                y: data.map(r => r[keys[1]]),
-                marker: { color: '#4285f4' },
-            };
-            Plotly.newPlot(el, [trace], COCKPIT_PLOTLY_LAYOUT, COCKPIT_PLOTLY_CONFIG);
+            renderBar(el, data, fp, 'v');
         }
 
         function formatMetric(val) {

@@ -386,7 +386,7 @@ class SchemaProfiler:
             non_null = series.dropna()
             if pd.api.types.is_float_dtype(series):
                 non_null = series.replace([np.inf, -np.inf], np.nan).dropna()
-            ctx.sample_values[col] = non_null.drop_duplicates().head(5).tolist()
+            ctx.sample_values[col] = non_null.drop_duplicates().head(10).tolist()
             card = int(series.nunique())
             ctx.cardinalities[col] = card
 

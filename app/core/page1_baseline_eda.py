@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from itertools import combinations
 from typing import Any, Dict, List, Literal, Optional, Tuple
 
@@ -69,11 +70,13 @@ _GEO_KEYWORDS: frozenset[str] = frozenset({
 _DATE_KEYWORDS: frozenset[str] = frozenset({
     "date", "datetime", "timestamp", "time", "day", "month", "year", "period",
 })
-_NON_ADDITIVE_HINTS: Tuple[str, ...] = (
+_NON_ADDITIVE_TOKENS: frozenset[str] = frozenset({
     "age", "height", "weight", "temp", "rate", "ratio", "pct", "percent",
-    "per_capita", "yield", "score", "index", "avg", "mean", "median",
-    "duration", "days", "stay", "transit", "year", "lat", "lon",
-)
+    "percentage", "yield", "score", "index", "avg", "average", "mean",
+    "median", "duration", "days", "day", "stay", "transit", "year",
+    "lat", "lon", "rating", "margin",
+})
+_NON_ADDITIVE_PHRASES: Tuple[str, ...] = ("per_capita", "per capita")
 
 
 # ---------------------------------------------------------------------------
@@ -210,9 +213,18 @@ def _is_identifier_like(meta: ColumnMeta, row_count: int) -> bool:
 
 
 def _is_additive_metric(col_name: str) -> bool:
-    """Return True if summing the column makes domain sense (Revenue, Units, Cost)."""
+    """Return True if summing the column makes domain sense (Revenue, Units, Cost).
+
+    Uses delimiter and camelCase boundary tokens so hints like ``rating`` or
+    ``rate`` match ``Customer_Rating`` and ``Conversion_Rate`` cleanly without
+    misclassifying unrelated words like ``Operating_Cost`` or ``Cumulative_Sales``.
+    """
     lower = col_name.lower()
-    return not any(h in lower for h in _NON_ADDITIVE_HINTS)
+    if any(p in lower for p in _NON_ADDITIVE_PHRASES):
+        return False
+    snake = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", col_name).lower()
+    tokens = [t for t in re.split(r"[\s_\-]+", snake) if t]
+    return not any(t in _NON_ADDITIVE_TOKENS or t.startswith("percent") for t in tokens)
 
 
 def _clean_finite_df(df: pd.DataFrame) -> pd.DataFrame:
@@ -793,6 +805,9 @@ def generate_multivariate(
         if not temp.empty:
             top_cats = temp[t_meta.name].value_counts().head(6).index.tolist()
             temp = temp[temp[t_meta.name].isin(top_cats)]
+            # Group high-frequency daily timestamps into monthly buckets so stacked bars stay legible
+            if not is_yr and temp[time_col_meta.name].nunique() > 60:
+                temp[time_col_meta.name] = temp[time_col_meta.name].dt.to_period("M").dt.to_timestamp()
             use_mean = is_yr or not _is_additive_metric(n_meta.name)
             agg_fn = "mean" if use_mean else "sum"
             stacked = (
@@ -802,7 +817,7 @@ def generate_multivariate(
 
             stacked_data = [
                 {
-                    time_col_meta.name: int(row[time_col_meta.name]) if is_yr else str(row[time_col_meta.name]),
+                    time_col_meta.name: int(row[time_col_meta.name]) if is_yr else row[time_col_meta.name].strftime("%Y-%m-%d"),
                     n_meta.name: round(float(row[n_meta.name]), 2),
                     t_meta.name: str(row[t_meta.name]),
                 }

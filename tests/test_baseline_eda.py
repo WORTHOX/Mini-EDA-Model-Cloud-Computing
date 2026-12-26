@@ -10,6 +10,7 @@ import pytest
 from app.core.page1_baseline_eda import (
     BaselineEDAResult,
     ColumnMeta,
+    _is_additive_metric,
     classify_columns,
     generate_bivariate,
     generate_multivariate,
@@ -202,4 +203,34 @@ class TestRunBaselineEDA:
         result = run_baseline_eda(categorical_only_df)
         assert isinstance(result, BaselineEDAResult)
         assert len(result.univariate) > 0
+
+    def test_non_additive_metrics_use_average_not_sum(self):
+        for col in (
+            "Customer_Rating",
+            "Quality_Score",
+            "Profit_Margin_Pct",
+            "Discount_Percent",
+            "Operating_Margin",
+            "Conversion_Rate",
+            "Debt_Ratio",
+            "Avg_Order_Value",
+            "Mean_Latency",
+        ):
+            assert _is_additive_metric(col) is False, f"{col} should be non-additive"
+
+        for col in ("Revenue_USD", "Units_Sold", "Total_Cost", "Operating_Cost", "Cumulative_Sales"):
+            assert _is_additive_metric(col) is True, f"{col} should be additive"
+
+        df = pd.DataFrame({
+            "Order_Date": pd.date_range("2024-01-01", periods=20, freq="D"),
+            "Category": ["A", "B", "C", "D"] * 5,
+            "Customer_Rating": [round(3.5 + (i % 4) * 0.32 + i * 0.015, 2) for i in range(20)],
+            "Revenue_USD": [1000.0 + i * 50.0 for i in range(20)],
+        })
+        eda = run_baseline_eda(df)
+        rating_charts = [
+            c for c in eda.bivariate if "Customer_Rating" in c.title and c.chart_type in (ChartType.LINE, ChartType.CLUSTERED_BAR)
+        ]
+        assert rating_charts, "Expected Customer_Rating trend or category comparison chart"
+        assert all("Average" in c.title and "Total" not in c.title for c in rating_charts)
 

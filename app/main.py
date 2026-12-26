@@ -22,6 +22,7 @@ import re
 import threading
 import time
 from collections import OrderedDict
+from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional
 
 import numpy as np
@@ -52,10 +53,22 @@ _SESSION_TTL_SECONDS: int = 30 * 60
 _MAX_UPLOAD_BYTES: int = 25 * 1024 * 1024  # 25 MB
 _UPLOAD_CHUNK_BYTES: int = 1024 * 1024     # 1 MB streaming chunks
 
+@asynccontextmanager
+async def _lifespan(_: FastAPI):
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    model = os.getenv("GEMINI_MODEL", "gemini-2.5-pro").strip() or "gemini-2.5-pro"
+    if api_key:
+        print(f"[STARTUP] GEMINI_API_KEY detected (model={model})", flush=True)
+    else:
+        print("[STARTUP] No GEMINI_API_KEY set (local deterministic mode)", flush=True)
+    yield
+
+
 app = FastAPI(
     title="EDA Engine",
     description="Domain-agnostic Exploratory Data Analysis & Interactive Natural-Language QA Engine.",
     version="1.0.0",
+    lifespan=_lifespan,
 )
 
 app.add_middleware(
@@ -142,6 +155,8 @@ class QueryResponse(BaseModel):
     columns_used: List[str] = []
     filters_applied: List[Dict[str, Any]] = []
     total_rows_matched: int = 0
+    engine_used: str = "local"
+    engine_note: Optional[str] = None
 
 
 class HealthResponse(BaseModel):
@@ -394,6 +409,8 @@ def _compute_distribution_response(
     query_plan: QueryPlan,
     question: str,
     debug: bool,
+    engine_used: str = "local",
+    engine_note: Optional[str] = None,
 ) -> QueryResponse:
     target_col = query_plan.agg.col  # type: ignore[union-attr]
     work = _apply_filters(df, query_plan.filter) if query_plan.filter else df
@@ -426,6 +443,8 @@ def _compute_distribution_response(
         columns_used=cols_used,
         filters_applied=_sanitize_for_json(_serialize_filters(query_plan.filter)),
         total_rows_matched=len(series),
+        engine_used=engine_used,
+        engine_note=engine_note,
     )
 
 
@@ -436,6 +455,8 @@ def _compute_correlation_response(
     query_plan: QueryPlan,
     question: str,
     debug: bool,
+    engine_used: str = "local",
+    engine_note: Optional[str] = None,
 ) -> Optional[QueryResponse]:
     filter_cols = {f.col for f in query_plan.filter}
     num_resolved = [
@@ -491,6 +512,8 @@ def _compute_correlation_response(
         columns_used=cols_used,
         filters_applied=_sanitize_for_json(_serialize_filters(query_plan.filter)),
         total_rows_matched=len(work),
+        engine_used=engine_used,
+        engine_note=engine_note,
     )
 
 
@@ -500,6 +523,8 @@ def _execute_standard_query(
     query_plan: QueryPlan,
     question: str,
     debug: bool,
+    engine_used: str = "local",
+    engine_note: Optional[str] = None,
 ) -> QueryResponse:
     exec_result: ExecutionResult = execute_query_plan(df, query_plan)
 
@@ -613,6 +638,8 @@ def _execute_standard_query(
         columns_used=exec_result.columns_used,
         filters_applied=_sanitize_for_json(_serialize_filters(query_plan.filter)),
         total_rows_matched=exec_result.row_count,
+        engine_used=engine_used,
+        engine_note=engine_note,
     )
 
 
@@ -633,23 +660,42 @@ async def query_dataset(request: Request, payload: QueryRequest, debug: bool = F
     columns_meta = session.get("columns_meta") or await run_in_threadpool(classify_columns, df)
     q_lower = payload.question.lower()
 
-    # Step 1: Parse NL -> QueryPlan (deterministic local parse + async Gemini fallback when key set & needed)
+    # Step 1: Parse NL -> QueryPlan
+    # When GEMINI_API_KEY is configured, actively verify/plan every query with Gemini first,
+    # falling back to local NLQueryParser only if the key is unset or Gemini fails.
     query_plan: Optional[QueryPlan] = None
+    engine_used: str = "local"
+    engine_note: Optional[str] = None
     parse_err: Optional[Exception] = None
-    confidence = 0.0
-    try:
-        query_plan = await run_in_threadpool(parser.parse, payload.question, schema_ctx)
-        confidence = await run_in_threadpool(parser.assess_confidence, payload.question, query_plan, schema_ctx)
-    except Exception as exc:
-        parse_err = exc
 
-    if os.getenv("GEMINI_API_KEY", "").strip() and (query_plan is None or confidence < 0.5):
-        ai_plan = await try_gemini_query_plan(payload.question, schema_ctx)
+    if os.getenv("GEMINI_API_KEY", "").strip():
+        ai_result = await try_gemini_query_plan(payload.question, schema_ctx)
+        if isinstance(ai_result, tuple):
+            ai_plan, gemini_err = ai_result
+        else:
+            ai_plan, gemini_err = ai_result, None
+
         if ai_plan is not None and _plan_columns_valid(ai_plan, schema_ctx):
             query_plan = ai_plan
+            engine_used = "gemini"
+        else:
+            reason = gemini_err or (
+                "Gemini referenced unknown column(s)" if ai_plan is not None else "Gemini returned no plan"
+            )
+            engine_note = f"Gemini fallback: {reason[:160]}"
 
     if query_plan is None:
-        raise HTTPException(status_code=422, detail=f"Could not parse the question: {parse_err}")
+        try:
+            query_plan = await run_in_threadpool(parser.parse, payload.question, schema_ctx)
+            engine_used = "local"
+        except Exception as exc:
+            parse_err = exc
+
+    if query_plan is None:
+        detail = f"Could not parse the question: {parse_err}"
+        if engine_note:
+            detail = f"{engine_note} | Local parser: {parse_err}"
+        raise HTTPException(status_code=422, detail=detail)
 
     # Step 2: Distribution / Correlation analytical shortcuts (computed in threadpool)
     is_distribution_req = (
@@ -660,7 +706,13 @@ async def query_dataset(request: Request, payload: QueryRequest, debug: bool = F
     )
     if is_distribution_req:
         return await run_in_threadpool(
-            _compute_distribution_response, df, query_plan, payload.question, debug
+            _compute_distribution_response,
+            df,
+            query_plan,
+            payload.question,
+            debug,
+            engine_used,
+            engine_note,
         )
 
     is_correlation_req = (
@@ -678,6 +730,8 @@ async def query_dataset(request: Request, payload: QueryRequest, debug: bool = F
             query_plan,
             payload.question,
             debug,
+            engine_used,
+            engine_note,
         )
         if corr_resp is not None:
             return corr_resp
@@ -685,7 +739,14 @@ async def query_dataset(request: Request, payload: QueryRequest, debug: bool = F
     # Step 3 & 4: Standard deterministic Pandas execution + chart selection
     try:
         return await run_in_threadpool(
-            _execute_standard_query, df, columns_meta, query_plan, payload.question, debug
+            _execute_standard_query,
+            df,
+            columns_meta,
+            query_plan,
+            payload.question,
+            debug,
+            engine_used,
+            engine_note,
         )
     except Exception as exc:
         raise HTTPException(status_code=422, detail=f"Execution error: {exc}")

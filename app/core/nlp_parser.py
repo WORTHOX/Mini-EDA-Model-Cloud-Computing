@@ -20,6 +20,7 @@ import os
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from app.core.page1_baseline_eda import _is_additive_metric
 from app.core.schema_profiler import SchemaContext, SchemaProfiler, SemanticProfile, _STOPWORDS, _stem
 from app.schemas.json_plan_schema import (
     AggregationSpec,
@@ -123,11 +124,12 @@ _COUNT_RANK_RE = re.compile(
 )
 _WHICH_WHO_RE = re.compile(r"^\s*(?:which|who)\b|\b(?:which|what)\s+(country|countries|nation|team|sport|sports|product|category|region|department|carrier|city|athlete|person)\b", re.I)
 
-_NON_ADDITIVE_HINTS: Tuple[str, ...] = (
-    "age", "height", "weight", "temp", "rate", "ratio", "pct", "percent",
-    "per_capita", "yield", "score", "index", "avg", "mean", "median",
-    "duration", "days", "stay", "transit", "year",
-)
+_EXTREMUM_AGG_KEYS: frozenset[str] = frozenset({
+    "minimum", "lowest", "smallest", "min", "least",
+    "fewest", "maximum", "highest", "largest", "max", "greatest",
+})
+_SUPERLATIVE_DESC_RE = re.compile(r"\b(?:highest|most|largest|greatest|maximum|max|top|best)\b", re.I)
+_SUPERLATIVE_ASC_RE = re.compile(r"\b(?:lowest|smallest|least|fewest|minimum|min|bottom|worst)\b", re.I)
 
 # Keywords that belong to query syntax rather than column names
 _RESERVED_QUERY_WORDS: Set[str] = (
@@ -139,11 +141,6 @@ _RESERVED_QUERY_WORDS: Set[str] = (
        "records", "rows", "entries", "values", "data", "greater", "less", "above", "below",
        "under", "before", "after", "since", "between", "where", "only", "just", "equals"}
 )
-
-
-def _is_additive(col_name: str) -> bool:
-    lower = col_name.lower()
-    return not any(h in lower for h in _NON_ADDITIVE_HINTS)
 
 
 def _norm_token(word: str) -> str:
@@ -196,11 +193,16 @@ class NLQueryParser:
         # 4. Resolve column names mentioned explicitly or semantically
         resolved_columns = self._resolve_columns(q_lower, schema_context, matched_values_by_col, consumed_value_spans)
 
-        # 5. Special handling: superlative ranking ("which country has the most gold medals?", "top 10 sports with most athletes")
+        # 5. Special handling: superlative ranking ("which country has the most gold medals?", "which category has the highest total revenue?")
         is_ranking_question = self._is_ranking_question(q_lower, sort_desc)
+        has_explicit_agg_op = any(
+            (re.search(rf"\b{re.escape(k)}\b", q_lower) if " " not in k else k in q_lower)
+            for k in _AGG_KEYWORDS
+            if k not in _EXTREMUM_AGG_KEYS
+        )
         count_rank_match = _COUNT_RANK_RE.search(q_lower)
         is_most_count_query = False
-        if count_rank_match:
+        if count_rank_match and not has_explicit_agg_op:
             noun = _norm_token(count_rank_match.group(1))
             # Check if noun refers to a countable event/item/person rather than numeric stat ("highest score")
             num_norm_tokens = {_norm_token(t) for c in schema_context.numeric_columns for t in c.lower().split("_")}
@@ -210,10 +212,13 @@ class NLQueryParser:
                 if any(w in noun for w in ("athlete", "player", "order", "record", "shipment", "patient", "event", "medal", "game", "item")):
                     is_most_count_query = True
 
-        if is_ranking_question and (count_rank_match or sort_desc is not None):
-            if sort_desc is None and count_rank_match:
-                sort_desc = True if any(k in count_rank_match.group(0).lower() for k in ("most", "highest", "largest")) else False
-            if limit is None:
+        if is_ranking_question:
+            if sort_desc is None:
+                if _SUPERLATIVE_DESC_RE.search(q_lower):
+                    sort_desc = True
+                elif _SUPERLATIVE_ASC_RE.search(q_lower):
+                    sort_desc = False
+            if limit is None and (count_rank_match or sort_desc is not None):
                 limit = 10  # Readable ranked chart showing Top 10 with #1 first
 
         # 6. Detect aggregation function (disambiguating "most" / "won")
@@ -254,7 +259,7 @@ class NLQueryParser:
                     q_lower, resolved_columns, schema_context, "sum", group_by, filters
                 )
                 if target_metric:
-                    agg_fn = "mean" if not _is_additive(target_metric) else "sum"
+                    agg_fn = "mean" if not _is_additive_metric(target_metric) else "sum"
                     agg_col = target_metric
             # Ensure a time axis (DATE first, then Year) is in group_by
             time_cols = schema_context.date_columns + schema_context.year_columns
@@ -271,7 +276,7 @@ class NLQueryParser:
             explicit_num = [c for c in resolved_columns if c in schema_context.numeric_columns and c not in schema_context.year_columns and c not in group_by]
             if explicit_num:
                 agg_col = explicit_num[0]
-                agg_fn = "mean" if not _is_additive(agg_col) else "sum"
+                agg_fn = "mean" if not _is_additive_metric(agg_col) else "sum"
             elif group_by:
                 agg_fn = "count"
                 agg_col = group_by[0]
@@ -289,10 +294,17 @@ class NLQueryParser:
             )
             if metric:
                 agg_col = metric
-                agg_fn = "mean" if not _is_additive(metric) else "sum"
+                agg_fn = "mean" if not _is_additive_metric(metric) else "sum"
             else:
                 agg_fn = "count"
                 agg_col = group_by[0]
+
+        # Infer descending/ascending order when a grouped query uses superlative wording
+        if sort_desc is None and (group_by or is_ranking_question):
+            if _SUPERLATIVE_DESC_RE.search(q_lower):
+                sort_desc = True
+            elif _SUPERLATIVE_ASC_RE.search(q_lower):
+                sort_desc = False
 
         # 11. Build sort spec (use agg_col so QueryPlan validates against source schema columns;
         #     executor sorts on computed aggregate column e.g. 'Count' when agg_col == group_by)
@@ -774,22 +786,31 @@ class NLQueryParser:
         ctx: SchemaContext,
         is_most_count_query: bool = False,
     ) -> Optional[str]:
-        """Detect aggregation function with longest-match-first and count-ranking disambiguation."""
+        """Detect aggregation function, prioritizing explicit operators over superlative modifiers."""
         if is_most_count_query:
             return "count"
 
-        sorted_keywords = sorted(_AGG_KEYWORDS.keys(), key=len, reverse=True)
-        for keyword in sorted_keywords:
-            if re.search(rf"\b{re.escape(keyword)}\b", q_lower) if " " not in keyword else keyword in q_lower:
+        def _matches_kw(kw: str) -> bool:
+            return bool(re.search(rf"\b{re.escape(kw)}\b", q_lower)) if " " not in kw else (kw in q_lower)
+
+        # Pass 1: Explicit aggregation verbs (total/sum/mean/count/distinct/std) always win
+        # over ranking superlatives ("highest total revenue" -> sum, not max).
+        primary_keywords = sorted(
+            (k for k in _AGG_KEYWORDS if k not in _EXTREMUM_AGG_KEYS),
+            key=len,
+            reverse=True,
+        )
+        for keyword in primary_keywords:
+            if _matches_kw(keyword):
                 return _AGG_KEYWORDS[keyword]
 
-        # "which country has the most medals?" where "most" follows has/with
+        # Pass 2: Fall back to pure extremum / superlative cues when no explicit agg is stated
         if re.search(r"\b(?:most|fewest)\b", q_lower) and _WHICH_WHO_RE.search(q_lower):
             return "count"
-        if re.search(r"\bhighest\b", q_lower):
-            return "max"
-        if re.search(r"\blowest\b", q_lower):
-            return "min"
+        extremum_keywords = sorted(_EXTREMUM_AGG_KEYS, key=len, reverse=True)
+        for keyword in extremum_keywords:
+            if _matches_kw(keyword):
+                return _AGG_KEYWORDS[keyword]
 
         return None
 
@@ -910,19 +931,234 @@ class NLQueryParser:
 
 
 # ---------------------------------------------------------------------------
-# Optional Gemini Semantic Planner Fallback (activated only if GEMINI_API_KEY set)
+# Active Gemini Semantic Planner (used whenever GEMINI_API_KEY is configured)
 # ---------------------------------------------------------------------------
 
+_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*|\s*```\s*$", re.IGNORECASE)
 
-async def try_gemini_query_plan(question: str, ctx: SchemaContext) -> Optional[QueryPlan]:
-    """Optionally use Gemini API asynchronously to parse ambiguous queries into a strict QueryPlan.
 
-    Returns ``None`` immediately (making zero network calls) if ``GEMINI_API_KEY``
-    is not configured or on any network / validation failure.
+def _strip_json_fences(raw_text: str) -> str:
+    """Strip accidental markdown code fences surrounding JSON responses."""
+    cleaned = raw_text.strip()
+    if cleaned.startswith("```"):
+        cleaned = _FENCE_RE.sub("", cleaned).strip()
+    return cleaned
+
+
+_AGG_FN_ALIASES: Dict[str, str] = {
+    "avg": "mean",
+    "average": "mean",
+    "total": "sum",
+    "stddev": "std",
+    "stdev": "std",
+    "nunique": "distinct_count",
+    "count_distinct": "distinct_count",
+    "distinct": "distinct_count",
+}
+
+_FILTER_OP_ALIASES: Dict[str, str] = {
+    "=": "==",
+    "eq": "==",
+    "ne": "!=",
+    "neq": "!=",
+    "<>": "!=",
+    "gt": ">",
+    "ge": ">=",
+    "gte": ">=",
+    "lt": "<",
+    "le": "<=",
+    "lte": "<=",
+}
+
+_GEMINI_FEW_SHOT_EXAMPLES: Tuple[Tuple[str, Dict[str, Any]], ...] = (
+    (
+        "How much money did Cardiology and ICU bring in?",
+        {
+            "operation": "aggregation",
+            "filter": [{"col": "Department", "op": "in", "value": ["Cardiology", "ICU"]}],
+            "group_by": ["Department"],
+            "agg": {"col": "Billing_Amount_INR", "fn": "sum"},
+            "sort": {"by": "Billing_Amount_INR", "desc": True},
+            "limit": None,
+            "time_intelligence": None,
+        },
+    ),
+    (
+        "Which branch treats the oldest patients on average?",
+        {
+            "operation": "aggregation",
+            "filter": [],
+            "group_by": ["Hospital_Branch"],
+            "agg": {"col": "Age", "fn": "mean"},
+            "sort": {"by": "Age", "desc": True},
+            "limit": None,
+            "time_intelligence": None,
+        },
+    ),
+)
+
+
+def _normalize_gemini_plan_payload(raw_obj: Any) -> Dict[str, Any]:
+    """Normalize minor key/enum casing mismatches from LLM JSON into strict QueryPlan fields."""
+    if not isinstance(raw_obj, dict):
+        raise ValueError(f"Expected JSON object for QueryPlan, got {type(raw_obj).__name__}")
+
+    data = dict(raw_obj)
+
+    # Top-level key aliases
+    if "filters" in data and "filter" not in data:
+        data["filter"] = data.pop("filters")
+    if "groupBy" in data and "group_by" not in data:
+        data["group_by"] = data.pop("groupBy")
+    if "agg" not in data:
+        if isinstance(data.get("aggregation"), dict):
+            data["agg"] = data.pop("aggregation")
+        elif isinstance(data.get("aggregations"), list) and len(data["aggregations"]) == 1 and isinstance(data["aggregations"][0], dict):
+            data["agg"] = data.pop("aggregations")[0]
+
+    # Single-string group_by coercion
+    if isinstance(data.get("group_by"), str):
+        data["group_by"] = [data["group_by"]]
+    elif data.get("group_by") is None:
+        data["group_by"] = []
+
+    # Filter list normalization
+    raw_filters = data.get("filter")
+    if raw_filters is None:
+        data["filter"] = []
+    elif isinstance(raw_filters, list):
+        norm_filters = []
+        for item in raw_filters:
+            if isinstance(item, dict):
+                f_item = dict(item)
+                if "column" in f_item and "col" not in f_item:
+                    f_item["col"] = f_item.pop("column")
+                if "operator" in f_item and "op" not in f_item:
+                    f_item["op"] = f_item.pop("operator")
+                if "val" in f_item and "value" not in f_item:
+                    f_item["value"] = f_item.pop("val")
+                if isinstance(f_item.get("op"), str):
+                    op_norm = f_item["op"].strip().lower()
+                    f_item["op"] = _FILTER_OP_ALIASES.get(op_norm, op_norm)
+                norm_filters.append(f_item)
+            else:
+                norm_filters.append(item)
+        data["filter"] = norm_filters
+
+    # Aggregation normalization
+    if isinstance(data.get("agg"), dict):
+        agg_item = dict(data["agg"])
+        if "column" in agg_item and "col" not in agg_item:
+            agg_item["col"] = agg_item.pop("column")
+        if "function" in agg_item and "fn" not in agg_item:
+            agg_item["fn"] = agg_item.pop("function")
+        elif "func" in agg_item and "fn" not in agg_item:
+            agg_item["fn"] = agg_item.pop("func")
+        if isinstance(agg_item.get("fn"), str):
+            fn_norm = agg_item["fn"].strip().lower()
+            agg_item["fn"] = _AGG_FN_ALIASES.get(fn_norm, fn_norm)
+        data["agg"] = agg_item
+
+    # Sort normalization (dict or top-level sort_by / sort_desc shorthand)
+    sort_by_shorthand = data.pop("sort_by", None)
+    sort_desc_shorthand = data.pop("sort_desc", None)
+    if isinstance(data.get("sort"), dict):
+        sort_item = dict(data["sort"])
+        if "column" in sort_item and "by" not in sort_item:
+            sort_item["by"] = sort_item.pop("column")
+        elif "col" in sort_item and "by" not in sort_item:
+            sort_item["by"] = sort_item.pop("col")
+        if "desc" not in sort_item:
+            direction = sort_item.pop("order", sort_item.pop("direction", None))
+            if isinstance(direction, str):
+                sort_item["desc"] = direction.strip().lower() == "desc"
+        data["sort"] = sort_item
+    elif data.get("sort") is None and (isinstance(sort_desc_shorthand, bool) or isinstance(sort_by_shorthand, str)):
+        agg_spec = data.get("agg")
+        gb = data.get("group_by")
+        sort_by = sort_by_shorthand
+        if not sort_by:
+            if isinstance(agg_spec, dict) and agg_spec.get("col"):
+                sort_by = agg_spec["col"]
+            elif isinstance(gb, list) and gb:
+                sort_by = gb[0]
+        if sort_by:
+            data["sort"] = {
+                "by": sort_by,
+                "desc": bool(sort_desc_shorthand) if isinstance(sort_desc_shorthand, bool) else False,
+            }
+
+    # Enum casing normalization
+    if isinstance(data.get("operation"), str):
+        data["operation"] = data["operation"].strip().lower()
+    if isinstance(data.get("time_intelligence"), str):
+        data["time_intelligence"] = data["time_intelligence"].strip().upper()
+
+    if not data.get("operation"):
+        if isinstance(data.get("agg"), dict):
+            data["operation"] = "aggregation"
+        elif data.get("sort") is not None:
+            data["operation"] = "sort"
+        elif data.get("filter"):
+            data["operation"] = "filter"
+        else:
+            data["operation"] = "raw"
+
+    return data
+
+
+def _collect_column_samples(col: str, ctx: SchemaContext) -> List[str]:
+    """Return up to 10 unique sample values for categorical/geo/low-card columns."""
+    vals: List[str] = []
+    seen: Set[str] = set()
+    for v in ctx.sample_values.get(col, [])[:10]:
+        sv = str(v)
+        if sv not in seen:
+            seen.add(sv)
+            vals.append(sv)
+    if len(vals) < 10 and (col in ctx.categorical_columns or col in ctx.geo_columns):
+        for (c_name, _), canon_val in ctx.value_canonical_map.items():
+            if c_name == col:
+                sv = str(canon_val)
+                if sv not in seen:
+                    seen.add(sv)
+                    vals.append(sv)
+                    if len(vals) >= 10:
+                        break
+    return vals[:10]
+
+
+def _validate_plan_columns(plan: QueryPlan, ctx: SchemaContext) -> Optional[str]:
+    """Return an error string if any column in *plan* does not exist in *ctx*."""
+    valid_cols = set(ctx.column_names)
+    for f in plan.filter:
+        if f.col not in valid_cols:
+            return f"Unknown filter column '{f.col}'"
+    for g in plan.group_by:
+        if g not in valid_cols:
+            return f"Unknown group_by column '{g}'"
+    if plan.agg and plan.agg.col not in valid_cols:
+        return f"Unknown agg column '{plan.agg.col}'"
+    if plan.sort and plan.sort.by not in valid_cols and plan.sort.by != "Count":
+        return f"Unknown sort column '{plan.sort.by}'"
+    return None
+
+
+async def try_gemini_query_plan(
+    question: str,
+    ctx: SchemaContext,
+) -> Tuple[Optional[QueryPlan], Optional[str]]:
+    """Call Gemini REST API asynchronously to convert *question* into a strict QueryPlan.
+
+    Returns ``(QueryPlan, None)`` on success or ``(None, error_reason)`` when
+    ``GEMINI_API_KEY`` is missing or the request/validation fails (logging exact
+    status/error details instead of failing silently).
     """
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
-        return None
+        return None, "GEMINI_API_KEY is not set"
+
+    model = os.getenv("GEMINI_MODEL", "gemini-2.5-pro").strip() or "gemini-2.5-pro"
 
     try:
         import json
@@ -933,31 +1169,79 @@ async def try_gemini_query_plan(question: str, ctx: SchemaContext) -> Optional[Q
                 {
                     "name": c,
                     "type": ctx.column_types.get(c, "unknown"),
-                    "samples": [str(v) for v in ctx.sample_values.get(c, [])[:4]],
+                    **(
+                        {"sample_values": _collect_column_samples(c, ctx)}
+                        if (c in ctx.categorical_columns or c in ctx.geo_columns or _collect_column_samples(c, ctx))
+                        else {}
+                    ),
                 }
                 for c in ctx.column_names
             ]
         }
-        system_prompt = (
-            "Convert the analytical question into strict JSON matching this QueryPlan schema:\n"
-            '{"operation": "aggregation|filter|sort|raw", '
-            '"filter": [{"col": str, "op": "==|!=|>|>=|<|<=|in", "value": any}], '
-            '"group_by": [str], "agg": {"col": str, "fn": "sum|mean|count|distinct_count|min|max|std"}|null, '
-            '"sort": {"by": str, "desc": bool}|null, "limit": int|null, '
-            '"time_intelligence": "TOTALYTD"|"PREVIOUSMONTH"|null}\n'
-            f"Schema: {json.dumps(schema_desc)}\nReturn ONLY valid JSON."
+        plan_json_schema = json.dumps(QueryPlan.model_json_schema())
+        examples_block = "\n\n".join(
+            f'Question: "{ex_q}"\nOutput: {json.dumps(ex_plan)}'
+            for ex_q, ex_plan in _GEMINI_FEW_SHOT_EXAMPLES
         )
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
-        async with httpx.AsyncClient(timeout=8.0) as client:
+        system_prompt = (
+            "You are a deterministic tabular query planner.\n"
+            "Translate the user's question into strict JSON conforming exactly to this Pydantic JSON Schema:\n"
+            f"{plan_json_schema}\n\n"
+            "Few-shot format examples (illustrative column names only — in your output, use ONLY exact column names from Dataset Schema below):\n"
+            f"{examples_block}\n\n"
+            "Rules:\n"
+            "- Field names MUST match the schema exactly: operation, filter (list of {col, op, value}), group_by (list of str), agg ({col, fn} or null), sort ({by, desc} or null), limit (int >= 1 or null), time_intelligence ('TOTALYTD' | 'PREVIOUSMONTH' | null).\n"
+            "- Allowed enum values: operation in [aggregation, filter, sort, raw]; op in [==, !=, >, >=, <, <=, in]; fn in [sum, mean, count, distinct_count, min, max, std]. Use 'mean' (never 'avg').\n"
+            "- For rankings combined with totals/averages (e.g. 'Which category has the highest total revenue?'), keep agg.fn='sum' (or 'mean') and set sort={'by': agg.col, 'desc': true}.\n"
+            "- For multi-value subset filters (e.g. 'Cardiology and ICU', '2012 or 2016'), use op='in' with a JSON array in 'value'.\n"
+            "- Only use exact column names present in Dataset Schema.\n"
+            "- Return ONLY valid JSON with no markdown or commentary.\n"
+            f"Dataset Schema: {json.dumps(schema_desc)}"
+        )
+
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        async with httpx.AsyncClient(timeout=25.0) as client:
             resp = await client.post(
                 url,
+                headers={
+                    "x-goog-api-key": api_key,
+                    "Content-Type": "application/json",
+                },
                 json={
-                    "contents": [{"parts": [{"text": f"{system_prompt}\nQuestion: {question}"}]}],
-                    "generationConfig": {"responseMimeType": "application/json", "temperature": 0.0},
+                    "contents": [{"parts": [{"text": f"{system_prompt}\n\nQuestion: {question}"}]}],
+                    "generationConfig": {
+                        "temperature": 0.0,
+                        "responseMimeType": "application/json",
+                    },
                 },
             )
-            resp.raise_for_status()
-            text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-            return QueryPlan.model_validate_json(text)
-    except Exception:
-        return None
+
+        if resp.status_code != 200:
+            body_preview = resp.text[:300].replace("\n", " ")
+            err_msg = f"HTTP {resp.status_code} ({model}): {body_preview}"
+            print(f"[GEMINI ERROR] {err_msg}", flush=True)
+            return None, err_msg
+
+        payload = resp.json()
+        candidates = payload.get("candidates") or []
+        if not candidates:
+            err_msg = f"Empty candidates in response ({model}): {str(payload)[:250]}"
+            print(f"[GEMINI ERROR] {err_msg}", flush=True)
+            return None, err_msg
+
+        text = candidates[0]["content"]["parts"][0]["text"]
+        cleaned_text = _strip_json_fences(text)
+        parsed_obj = json.loads(cleaned_text)
+        normalized_obj = _normalize_gemini_plan_payload(parsed_obj)
+        plan = QueryPlan.model_validate(normalized_obj)
+
+        col_err = _validate_plan_columns(plan, ctx)
+        if col_err:
+            print(f"[GEMINI ERROR] Validation error ({model}): {col_err}", flush=True)
+            return None, col_err
+
+        return plan, None
+    except Exception as exc:
+        err_msg = f"{type(exc).__name__}: {exc}"
+        print(f"[GEMINI ERROR] {err_msg}", flush=True)
+        return None, err_msg
