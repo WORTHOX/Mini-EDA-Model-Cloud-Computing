@@ -1241,6 +1241,27 @@
         let cachedSchema = null;
         let cachedBaseline = null;
 
+        // Per-tab session isolation via X-Session-ID
+        const eda_session_id = (() => {
+            try {
+                const existing = sessionStorage.getItem('eda_session_id');
+                if (existing) return existing;
+                const generated = (window.crypto && typeof window.crypto.randomUUID === 'function')
+                    ? window.crypto.randomUUID()
+                    : `tab-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+                sessionStorage.setItem('eda_session_id', generated);
+                return generated;
+            } catch (_) {
+                return `tab-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+            }
+        })();
+
+        function apiFetch(url, options = {}) {
+            const headers = new Headers(options.headers || {});
+            headers.set('X-Session-ID', eda_session_id);
+            return fetch(url, { ...options, headers });
+        }
+
         // Base Plotly Layout Tokens
         const COCKPIT_PLOTLY_LAYOUT = {
             paper_bgcolor: 'transparent',
@@ -1351,8 +1372,12 @@
         });
 
         async function uploadFile(file) {
-            if (!file || !file.name.endsWith('.csv')) {
+            if (!file || !file.name.toLowerCase().endsWith('.csv')) {
                 alert('Invalid format. Please supply a valid .csv file.');
+                return;
+            }
+            if (file.size > 25 * 1024 * 1024) {
+                alert('File exceeds 25 MB maximum upload limit.');
                 return;
             }
             showLoading(`INGESTING ${file.name.toUpperCase()}...`);
@@ -1360,7 +1385,7 @@
             formData.append('file', file);
 
             try {
-                const res = await fetch('/api/upload', { method: 'POST', body: formData });
+                const res = await apiFetch('/api/upload', { method: 'POST', body: formData });
                 if (!res.ok) {
                     const err = await res.json();
                     throw new Error(err.detail || 'Upload failed');
@@ -1370,13 +1395,15 @@
             } catch (err) {
                 hideLoading();
                 alert('Ingestion error: ' + err.message);
+            } finally {
+                fileInput.value = '';
             }
         }
 
         async function loadSampleDataset(sampleId) {
             showLoading(`PROFILING SAMPLE DATASET [${sampleId.toUpperCase()}]...`);
             try {
-                const res = await fetch(`/api/sample/${sampleId}`, { method: 'POST' });
+                const res = await apiFetch(`/api/sample/${sampleId}`, { method: 'POST' });
                 if (!res.ok) {
                     const err = await res.json();
                     throw new Error(err.detail || 'Failed to load sample dataset');
@@ -1419,7 +1446,7 @@
         // ─────────────────────────────────────────────────────────────────
         async function fetchSchemaMatrix() {
             try {
-                const res = await fetch('/api/schema');
+                const res = await apiFetch('/api/schema');
                 if (!res.ok) return;
                 const schema = await res.json();
                 cachedSchema = schema;
@@ -1459,7 +1486,7 @@
         // ─────────────────────────────────────────────────────────────────
         async function fetchBaselineEDA() {
             try {
-                const res = await fetch('/api/baseline-eda');
+                const res = await apiFetch('/api/baseline-eda');
                 if (!res.ok) return;
                 const eda = await res.json();
                 cachedBaseline = eda;
@@ -1604,7 +1631,7 @@
             const startTime = performance.now();
 
             try {
-                const res = await fetch('/api/query', {
+                const res = await apiFetch('/api/query', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ question })
@@ -1953,7 +1980,7 @@
         // Check health on boot
         async function checkServerHealth() {
             try {
-                const res = await fetch('/health');
+                const res = await apiFetch('/health');
                 const h = await res.json();
                 if (h.dataset_loaded) {
                     handleDatasetLoaded({

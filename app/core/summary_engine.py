@@ -73,10 +73,18 @@ def _agg_fn_verb(fn: AggFn) -> str:
     }.get(fn, str(fn.value))
 
 
+def _format_filter_clause(f: Any) -> str:
+    """Format a FilterCondition cleanly, including list values for FilterOp.IN."""
+    if getattr(f.op, "value", f.op) == "in" and isinstance(f.value, (list, tuple)):
+        vals = ", ".join(str(v) for v in f.value)
+        return f"{f.col} in ({vals})"
+    return f"{f.col} {getattr(f.op, 'value', f.op)} {f.value}"
+
+
 def _filter_suffix(query_plan: QueryPlan) -> str:
     if not query_plan.filter:
         return ""
-    parts = [f"{f.col} {f.op.value} {f.value}" for f in query_plan.filter]
+    parts = [_format_filter_clause(f) for f in query_plan.filter]
     return f" (filtered by {', '.join(parts)})"
 
 
@@ -191,7 +199,7 @@ def _summarise_filtered(
     query_plan: QueryPlan,
     columns: List[str],
 ) -> str:
-    filter_parts = [f"{f.col} {f.op.value} {f.value}" for f in query_plan.filter]
+    filter_parts = [_format_filter_clause(f) for f in query_plan.filter]
     filter_desc = " and ".join(filter_parts) if filter_parts else "the requested criteria"
     return f"Found {len(df):,} matching records where {filter_desc}."
 

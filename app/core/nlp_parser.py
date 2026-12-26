@@ -50,7 +50,9 @@ _AGG_KEYWORDS: Dict[str, str] = {
     "number of": "count",
     "quantity of": "count",
     "unique": "distinct_count",
+    "unique count": "distinct_count",
     "distinct": "distinct_count",
+    "distinct count": "distinct_count",
     "different": "distinct_count",
     "minimum": "min",
     "lowest": "min",
@@ -478,6 +480,34 @@ class NLQueryParser:
 
         return found
 
+    def resolve_columns(self, query: str, ctx: SchemaContext) -> List[str]:
+        """Resolve dataset columns mentioned explicitly, semantically, or by values."""
+        q = query.strip()
+        q_lower = q.lower()
+        matched_vals, spans = self._extract_value_mentions(q, q_lower, ctx)
+        return self._resolve_columns(q_lower, ctx, matched_vals, spans)
+
+    def assess_confidence(self, query: str, plan: QueryPlan, ctx: SchemaContext) -> float:
+        """Estimate [0.0, 1.0] parse confidence so empty or complex queries can trigger AI fallback."""
+        q = query.strip()
+        q_lower = q.lower()
+        resolved = self.resolve_columns(q, ctx)
+
+        if plan.operation == OperationType.RAW and not plan.filter and not plan.group_by and not plan.sort:
+            is_corr = any(w in q_lower for w in ("correlation", "correlated", "relationship", "scatter"))
+            if is_corr and len([c for c in resolved if c in ctx.numeric_columns]) >= 2:
+                return 0.9
+            return 0.2
+
+        # Complex SQL-like patterns not handled locally benefit from Gemini when configured
+        if re.search(r"\b(?:ratio of|divided by|having|excluding|except|not in|neither)\b", q_lower):
+            return 0.35
+
+        if not resolved and not plan.filter and not plan.group_by:
+            return 0.25
+
+        return 0.85
+
     def _resolve_columns_from_values(self, q_lower: str, ctx: SchemaContext) -> List[str]:
         """Public helper preserved for unit tests — returns columns matched by data values."""
         matched, _ = self._extract_value_mentions(q_lower, q_lower, ctx)
@@ -546,31 +576,61 @@ class NLQueryParser:
                 if col and val is not None:
                     _add_filter(col, op, val)
 
-        # 3. Year filters ("in 2012", "for 2008", "since 2000", "before 1990")
+        # 3. Year filters ("in 2012", "for 2008", "in 2012 or 2016", "since 2000", "before 1990")
         if ctx.year_columns:
             yr_col = ctx.year_columns[0]
             yr_min, yr_max = ctx.value_ranges.get(yr_col, (1800, 2150))
-            for m in re.finditer(r"\b(in|for|during|year|since|after|before)\s+((?:19|20)\d{2})\b", q_lower):
-                prep = m.group(1)
-                yr_val = int(m.group(2))
+            yr_context = bool(re.search(r"\b(?:in|for|during|year|years|since|after|before|between|compare|vs|versus)\b", q_lower))
+            eq_years: List[int] = []
+            bound_year_spans: List[Tuple[int, int]] = []
+            for m in re.finditer(r"\b(since|after|before)\s+((?:19|20)\d{2})\b", q_lower):
+                prep, yr_val = m.group(1), int(m.group(2))
                 if yr_min <= yr_val <= yr_max:
+                    bound_year_spans.append(m.span(2))
                     if prep in ("since", "after"):
                         _add_filter(yr_col, FilterOp.GE, yr_val)
-                    elif prep == "before":
-                        _add_filter(yr_col, FilterOp.LT, yr_val)
                     else:
-                        _add_filter(yr_col, FilterOp.EQ, yr_val)
+                        _add_filter(yr_col, FilterOp.LT, yr_val)
+            if yr_context:
+                for m in re.finditer(r"\b((?:19|20)\d{2})\b", q_lower):
+                    span = m.span(1)
+                    if any(span[0] >= s[0] and span[1] <= s[1] for s in bound_year_spans):
+                        continue
+                    prefix = q_lower[max(0, m.start() - 18):m.start()]
+                    if re.search(r"(?:top|bottom|first|last|limit|>|<|>=|<=|than|above|below|under|over)\s*$", prefix):
+                        continue
+                    yr_val = int(m.group(1))
+                    if yr_min <= yr_val <= yr_max and yr_val not in eq_years:
+                        eq_years.append(yr_val)
+            if len(eq_years) == 1:
+                _add_filter(yr_col, FilterOp.EQ, eq_years[0])
+            elif len(eq_years) >= 2:
+                _add_filter(yr_col, FilterOp.IN, eq_years)
 
         # 4. Categorical/geo value mentions:
         #    - 1 distinct value in col -> FilterCondition(col == canonical_val)
-        #    - 2+ distinct values in col without explicit "where/only" -> Group-By dimension instead!
-        has_explicit_filter = bool(re.search(r"\b(?:where|only|just|filter|whose)\b", q_lower))
+        #    - 2+ distinct values in col ->
+        #        * Exhaustive full-domain binary contrasts ("male and female", "summer and winter")
+        #          stay filter-free for clean GROUP-BY.
+        #        * Subset multi-value selections ("compare USA and China", "in Swimming or Athletics")
+        #          emit FilterCondition(col, IN, [canonical_vals]).
+        has_subset_cue = bool(re.search(r"\b(?:where|only|just|filter|whose|in|from|for)\b", q_lower))
         for col, items in matched_values_by_col.items():
-            # Multi-value mentions like "male and female" or "summer and winter" = group comparison
-            if len(items) > 1 and not has_explicit_filter:
+            if len(items) > 1:
+                col_card = ctx.cardinalities.get(col, 0)
+                is_exhaustive_axis = (
+                    col_card > 0
+                    and len(items) >= col_card
+                    and (col.lower() in ("sex", "gender", "season") or not has_subset_cue)
+                )
+                if not is_exhaustive_axis:
+                    canon_vals = [canonical_val for _, canonical_val in items]
+                    key = (col, "in", "|".join(str(v).lower() for v in canon_vals))
+                    if key not in seen:
+                        seen.add(key)
+                        filters.append(FilterCondition(col=col, op=FilterOp.IN, value=canon_vals))
                 continue
-            # Single value mention -> filter predicate!
-            # Special guard: don't emit filter on "male" if user explicitly said "by sex" / "per gender"
+            # Single value mention -> filter predicate
             if re.search(rf"\b(?:by|per|for each|across)\s+(?:the\s+)?(?:{re.escape(col.lower())}|gender|sex)\b", q_lower) and col == "Sex":
                 continue
             for _, canonical_val in items:
@@ -596,6 +656,15 @@ class NLQueryParser:
         group_set: Set[str] = set()
         mv_map = matched_values_by_col or {}
         eq_filtered_cols = {f.col for f in (filters or []) if f.op == FilterOp.EQ}
+        in_filtered_cols = {f.col for f in (filters or []) if f.op == FilterOp.IN}
+        is_corr_intent = any(w in q_lower for w in _INTENT_KEYWORDS["correlation"])
+        has_compare_split = (
+            not is_corr_intent
+            and (
+                bool(re.search(r"\b(?:compare|vs|versus|comparison|contrasting|difference|breakdown)\b", q_lower))
+                or bool(re.search(r"\b(?:by|per|for each|across|grouped by)\b", q_lower))
+            )
+        )
 
         # 1. Explicit prepositional signals ("by region", "per sport", "over year")
         for signal in _GROUP_BY_SIGNALS:
@@ -640,11 +709,16 @@ class NLQueryParser:
                     group_cols.append(col)
                     group_set.add(col)
 
-        # 2. Multi-value categorical contrast -> implicit group-by ("male and female", "summer and winter")
+        # 2. Multi-value contrast -> group-by ("male and female", "compare USA and China")
+        #    When the column uses FilterOp.IN ("in Swimming or Athletics"), only add it
+        #    to group_by if comparison/breakdown phrasing is explicitly present.
         for col, vals in mv_map.items():
-            if len(vals) >= 2 and col not in group_set and col not in eq_filtered_cols:
-                group_cols.append(col)
-                group_set.add(col)
+            if len(vals) < 2 or col in group_set or col in eq_filtered_cols:
+                continue
+            if col in in_filtered_cols and not has_compare_split:
+                continue
+            group_cols.append(col)
+            group_set.add(col)
 
         # 3. Ranking questions ("which country has the most gold medals?", "who won the most medals?")
         if is_ranking_question and not group_cols:
@@ -677,13 +751,14 @@ class NLQueryParser:
                             break
 
         # 4. Fallback: if explicit numeric metric + low/medium-card categorical dimension without filter -> group by categorical
-        if not group_cols and len(resolved_columns) > 1:
+        if not group_cols and len(resolved_columns) > 1 and not is_corr_intent:
             has_measure = any(c in ctx.numeric_columns and c not in ctx.year_columns for c in resolved_columns)
             if has_measure:
                 for rc in resolved_columns:
                     if (
                         (rc in ctx.categorical_columns or rc in ctx.geo_columns)
                         and rc not in eq_filtered_cols
+                        and rc not in in_filtered_cols
                         and rc not in mv_map
                         and ctx.cardinalities.get(rc, 0) <= 100
                     ):
@@ -839,11 +914,11 @@ class NLQueryParser:
 # ---------------------------------------------------------------------------
 
 
-def try_gemini_query_plan(question: str, ctx: SchemaContext) -> Optional[QueryPlan]:
-    """Optionally use Gemini API to parse ambiguous queries into a strict QueryPlan.
+async def try_gemini_query_plan(question: str, ctx: SchemaContext) -> Optional[QueryPlan]:
+    """Optionally use Gemini API asynchronously to parse ambiguous queries into a strict QueryPlan.
 
-    Returns None immediately if ``GEMINI_API_KEY`` is not set or on network/schema
-    failure so local deterministic execution remains unaffected.
+    Returns ``None`` immediately (making zero network calls) if ``GEMINI_API_KEY``
+    is not configured or on any network / validation failure.
     """
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
@@ -866,23 +941,23 @@ def try_gemini_query_plan(question: str, ctx: SchemaContext) -> Optional[QueryPl
         system_prompt = (
             "Convert the analytical question into strict JSON matching this QueryPlan schema:\n"
             '{"operation": "aggregation|filter|sort|raw", '
-            '"filter": [{"col": str, "op": "==|!=|>|>=|<|<=", "value": any}], '
+            '"filter": [{"col": str, "op": "==|!=|>|>=|<|<=|in", "value": any}], '
             '"group_by": [str], "agg": {"col": str, "fn": "sum|mean|count|distinct_count|min|max|std"}|null, '
             '"sort": {"by": str, "desc": bool}|null, "limit": int|null, '
             '"time_intelligence": "TOTALYTD"|"PREVIOUSMONTH"|null}\n'
             f"Schema: {json.dumps(schema_desc)}\nReturn ONLY valid JSON."
         )
         url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
-        resp = httpx.post(
-            url,
-            json={
-                "contents": [{"parts": [{"text": f"{system_prompt}\nQuestion: {question}"}]}],
-                "generationConfig": {"responseMimeType": "application/json", "temperature": 0.0},
-            },
-            timeout=8.0,
-        )
-        resp.raise_for_status()
-        text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-        return QueryPlan.model_validate_json(text)
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.post(
+                url,
+                json={
+                    "contents": [{"parts": [{"text": f"{system_prompt}\nQuestion: {question}"}]}],
+                    "generationConfig": {"responseMimeType": "application/json", "temperature": 0.0},
+                },
+            )
+            resp.raise_for_status()
+            text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+            return QueryPlan.model_validate_json(text)
     except Exception:
         return None

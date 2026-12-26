@@ -215,6 +215,20 @@ def _is_additive_metric(col_name: str) -> bool:
     return not any(h in lower for h in _NON_ADDITIVE_HINTS)
 
 
+def _clean_finite_df(df: pd.DataFrame) -> pd.DataFrame:
+    """Replace ±inf with NaN on float columns while avoiding copies on clean data."""
+    out = df
+    for col in df.columns:
+        s = df[col]
+        if pd.api.types.is_float_dtype(s):
+            arr = s.to_numpy(copy=False)
+            if np.isinf(arr).any():
+                if out is df:
+                    out = df.copy()
+                out[col] = s.replace([np.inf, -np.inf], np.nan)
+    return out
+
+
 def _score_numeric_interestingness(df: pd.DataFrame, meta: ColumnMeta) -> float:
     """Rank numeric columns for univariate insights (continuous spread + completeness)."""
     n_rows = max(len(df), 1)
@@ -223,7 +237,7 @@ def _score_numeric_interestingness(df: pd.DataFrame, meta: ColumnMeta) -> float:
     if meta.unique_count <= 2:
         return 0.05  # Binary flags belong in Bar frequency, not continuous histograms
 
-    s = df[meta.name].dropna()
+    s = pd.to_numeric(df[meta.name], errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
     if len(s) < 2:
         return 0.0
 
@@ -274,22 +288,34 @@ def _score_categorical_interestingness(df: pd.DataFrame, meta: ColumnMeta) -> fl
 
 
 def _anova_eta_squared(df: pd.DataFrame, cat_col: str, num_col: str) -> float:
-    """Compute effect size (between-group variance / total variance) in vectorized Pandas."""
-    sub = df[[cat_col, num_col]].dropna()
+    """Compute unbiased ANOVA effect size (SS_between / SS_total) across all categories.
+
+    Tail categories beyond top ``_MAX_BAR_CATEGORIES`` are pooled into an
+    internal ``__tail_other__`` bucket rather than discarded, preserving the full
+    dataset variance denominator and avoiding selection bias.
+    """
+    sub = df[[cat_col, num_col]].copy()
+    sub[num_col] = pd.to_numeric(sub[num_col], errors="coerce").replace([np.inf, -np.inf], np.nan)
+    sub = sub.dropna()
     if len(sub) < 6:
         return 0.0
-    # Focus on top 12 categories if medium cardinality
-    top_cats = sub[cat_col].value_counts().head(_MAX_BAR_CATEGORIES).index
-    sub = sub[sub[cat_col].isin(top_cats)]
-    if sub[cat_col].nunique() < 2:
+
+    vc = sub[cat_col].value_counts()
+    if len(vc) < 2:
         return 0.0
 
+    if len(vc) > _MAX_BAR_CATEGORIES:
+        top_cats = set(vc.head(_MAX_BAR_CATEGORIES).index)
+        cat_groups = sub[cat_col].where(sub[cat_col].isin(top_cats), other="__tail_other__")
+    else:
+        cat_groups = sub[cat_col]
+
     total_var = float(sub[num_col].var(ddof=0))
-    if total_var <= 1e-12:
+    if not math.isfinite(total_var) or total_var <= 1e-12:
         return 0.0
 
     grand_mean = float(sub[num_col].mean())
-    grp = sub.groupby(cat_col, sort=False)[num_col].agg(["count", "mean"])
+    grp = sub.assign(_grp=cat_groups).groupby("_grp", sort=False)[num_col].agg(["count", "mean"])
     ss_between = float(((grp["count"] * (grp["mean"] - grand_mean) ** 2)).sum())
     ss_total = total_var * len(sub)
     return min(max(ss_between / max(ss_total, 1e-12), 0.0), 1.0)
@@ -319,6 +345,7 @@ def generate_univariate(
     """Generate top-ranked Tier-1 univariate payloads (KPI cards, histograms, frequency bars)."""
     if df.empty or not columns:
         return []
+    df = _clean_finite_df(df)
 
     payloads: List[ChartPayload] = []
 
@@ -432,6 +459,7 @@ def generate_bivariate(
     """Generate top-ranked Tier-2 bivariate insights (trends, category comparisons, scatters)."""
     if df.empty or not columns:
         return []
+    df = _clean_finite_df(df)
 
     n_rows = len(df)
     date_cols = [c for c in columns if c.dtype_class == "DATE"]
@@ -637,6 +665,7 @@ def generate_multivariate(
     """Generate Tier-3 multivariate payloads (3D+ bubble, clean cross-tab matrix, stacked trend)."""
     if df.empty or not columns:
         return []
+    df = _clean_finite_df(df)
 
     n_rows = len(df)
     payloads: List[ChartPayload] = []
@@ -813,6 +842,7 @@ def run_baseline_eda(df: pd.DataFrame) -> BaselineEDAResult:
     """Run the complete automated baseline EDA across Univariate, Bivariate, and Multivariate tiers."""
     logger.info("Starting baseline EDA: %d rows x %d columns.", len(df), len(df.columns))
 
+    df = _clean_finite_df(df)
     col_metas = classify_columns(df)
     tier1 = generate_univariate(df, col_metas)
     tier2 = generate_bivariate(df, col_metas)

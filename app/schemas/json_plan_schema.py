@@ -27,6 +27,7 @@ class FilterOp(str, Enum):
     GE = ">="
     LT = "<"
     LE = "<="
+    IN = "in"
 
 
 class AggFn(str, Enum):
@@ -67,12 +68,12 @@ class FilterCondition(BaseModel):
     Attributes:
         col: Column name to filter on.
         op: Comparison operator (must be in the ``FilterOp`` whitelist).
-        value: Literal value to compare against.
+        value: Literal value (or list of values when ``op == FilterOp.IN``).
     """
 
     col: str = Field(..., min_length=1, description="Column name to filter on.")
     op: FilterOp = Field(..., description="Comparison operator.")
-    value: Any = Field(..., description="Value to compare against.")
+    value: Any = Field(..., description="Value or list of values to compare against.")
 
     @field_validator("op", mode="before")
     @classmethod
@@ -84,6 +85,16 @@ class FilterCondition(BaseModel):
                 f"Invalid filter operator '{v}'. Allowed: {sorted(allowed)}"
             )
         return v
+
+    @model_validator(mode="after")
+    def _validate_in_value(self) -> "FilterCondition":
+        """Ensure multi-value 'in' predicates carry a list."""
+        if self.op == FilterOp.IN:
+            if isinstance(self.value, tuple):
+                self.value = list(self.value)
+            elif not isinstance(self.value, list):
+                raise ValueError("Operator 'in' requires a list of values.")
+        return self
 
 
 class AggregationSpec(BaseModel):

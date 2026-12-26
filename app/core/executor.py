@@ -23,6 +23,7 @@ DAX ↔ Pandas mapping (from ``DAX Expressions.pdf``):
 from __future__ import annotations
 
 import logging
+import math
 import operator
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Literal, Optional, Sequence
@@ -47,7 +48,10 @@ logger = logging.getLogger(__name__)
 # Maximum string length accepted for a filter value (anti-injection).
 _MAX_FILTER_VALUE_LEN: int = 1024
 
-# Whitelisted comparison operators.
+# Maximum number of items permitted inside an IN filter list.
+_MAX_IN_LIST_LEN: int = 500
+
+# Whitelisted binary comparison operators.
 _OPERATOR_MAP: Dict[str, Callable[[Any, Any], Any]] = {
     "==": operator.eq,
     "!=": operator.ne,
@@ -56,6 +60,9 @@ _OPERATOR_MAP: Dict[str, Callable[[Any, Any], Any]] = {
     "<": operator.lt,
     "<=": operator.le,
 }
+
+# Full operator whitelist including multi-value membership ('in').
+_ALLOWED_OPERATORS = frozenset(_OPERATOR_MAP.keys()) | {"in"}
 
 # Type alias for aggregation functions: each receives (df, column_name).
 AggFn = Callable[[pd.DataFrame, str], Any]
@@ -160,26 +167,41 @@ def _validate_column_exists(df: pd.DataFrame, col: str) -> None:
         )
 
 
-def _validate_filter_value(value: Any) -> None:
-    """Reject dangerously long or exotic filter values (anti-injection)."""
+def _validate_primitive_value(value: Any) -> None:
+    """Reject dangerously long or non-primitive scalar filter values (anti-injection)."""
     if isinstance(value, str) and len(value) > _MAX_FILTER_VALUE_LEN:
         raise ValueError(
             f"Filter value exceeds maximum allowed length "
             f"({len(value)} > {_MAX_FILTER_VALUE_LEN})."
         )
-    # Only allow primitive scalar types.
     if not isinstance(value, (str, int, float, bool, type(None))):
         raise ValueError(
             f"Filter value type '{type(value).__name__}' is not permitted."
         )
 
 
+def _validate_filter_value(value: Any, op: Optional[str] = None) -> None:
+    """Validate scalar or list filter values according to the operator."""
+    if op == "in":
+        if not isinstance(value, (list, tuple)):
+            raise ValueError("Operator 'in' requires a list of filter values.")
+        if len(value) > _MAX_IN_LIST_LEN:
+            raise ValueError(
+                f"IN filter list exceeds maximum length ({len(value)} > {_MAX_IN_LIST_LEN})."
+            )
+        for item in value:
+            _validate_primitive_value(item)
+        return
+
+    _validate_primitive_value(value)
+
+
 def _validate_operator(op: str) -> None:
     """Raise ``ValueError`` if *op* is not in the whitelist."""
-    if op not in _OPERATOR_MAP:
+    if op not in _ALLOWED_OPERATORS:
         raise ValueError(
             f"Operator '{op}' is not whitelisted. "
-            f"Allowed: {sorted(_OPERATOR_MAP.keys())}"
+            f"Allowed: {sorted(_ALLOWED_OPERATORS)}"
         )
 
 
@@ -227,6 +249,17 @@ def _find_date_column(df: pd.DataFrame) -> Optional[str]:
 # ---------------------------------------------------------------------------
 
 
+def _coerce_numeric_scalar(series: pd.Series, val: Any) -> Any:
+    """Align a stringified numeric literal to a numeric Series dtype safely."""
+    if pd.api.types.is_numeric_dtype(series) and isinstance(val, str):
+        try:
+            f_val = float(val.replace(",", ""))
+            return int(f_val) if (pd.api.types.is_integer_dtype(series) and f_val.is_integer()) else f_val
+        except ValueError:
+            return val
+    return val
+
+
 def _apply_filters(
     df: pd.DataFrame,
     filters: Sequence[FilterCondition],
@@ -234,37 +267,41 @@ def _apply_filters(
     """Apply a sequence of whitelisted filter conditions to *df*.
 
     Handles safe type alignment (e.g. stringified numbers for numeric columns,
-    case-insensitive trimmed equality for string columns) with zero eval/exec.
+    case-insensitive trimmed equality and ``isin`` membership for strings)
+    with zero eval/exec.
     """
     for filt in filters:
         _validate_column_exists(df, filt.col)
         _validate_operator(filt.op)
-        _validate_filter_value(filt.value)
+        _validate_filter_value(filt.value, op=filt.op)
 
         series = df[filt.col]
         val = filt.value
+        is_str_series = pd.api.types.is_object_dtype(series) or pd.api.types.is_string_dtype(series)
 
-        # Align filter literal to numeric column dtype cleanly
-        if pd.api.types.is_numeric_dtype(series) and isinstance(val, str):
-            try:
-                f_val = float(val.replace(",", ""))
-                val = int(f_val) if (pd.api.types.is_integer_dtype(series) and f_val.is_integer()) else f_val
-            except ValueError:
-                pass
-
-        # Case-insensitive & whitespace-trimmed equality on string/object columns
-        if (
-            filt.op in ("==", "!=")
-            and isinstance(val, str)
-            and (pd.api.types.is_object_dtype(series) or pd.api.types.is_string_dtype(series))
-        ):
-            target = val.strip().lower()
-            s_norm = series.astype(str).str.strip().str.lower()
-            mask = (s_norm == target) if filt.op == "==" else (s_norm != target)
-            mask = mask & series.notna() if filt.op == "==" else mask
+        if filt.op == "in":
+            raw_vals = list(val)
+            if pd.api.types.is_numeric_dtype(series):
+                aligned_vals = [
+                    _coerce_numeric_scalar(series, v) for v in raw_vals if v is not None
+                ]
+                mask = series.isin(aligned_vals)
+            elif is_str_series:
+                targets = {str(v).strip().lower() for v in raw_vals if v is not None}
+                s_norm = series.astype(str).str.strip().str.lower()
+                mask = s_norm.isin(targets) & series.notna()
+            else:
+                mask = series.isin(raw_vals)
         else:
-            op_fn = _OPERATOR_MAP[filt.op]
-            mask = op_fn(series, val)
+            val = _coerce_numeric_scalar(series, val)
+            if filt.op in ("==", "!=") and isinstance(val, str) and is_str_series:
+                target = val.strip().lower()
+                s_norm = series.astype(str).str.strip().str.lower()
+                mask = (s_norm == target) if filt.op == "==" else (s_norm != target)
+                mask = mask & series.notna() if filt.op == "==" else mask
+            else:
+                op_fn = _OPERATOR_MAP[filt.op]
+                mask = op_fn(series, val)
 
         df = df.loc[mask].copy()
 
@@ -501,13 +538,15 @@ def execute_query_plan(
             columns_used.append(g)
 
     if plan.sort:
-        is_computed_count = (
-            plan.sort.by == "Count"
-            and plan.agg is not None
-            and plan.agg.fn == "count"
+        is_computed_metric = (
+            plan.agg is not None
             and bool(plan.group_by)
+            and (
+                (plan.sort.by == "Count" and plan.agg.fn == "count")
+                or (plan.sort.by == f"{plan.agg.col}_distinct" and plan.agg.fn == "distinct_count")
+            )
         )
-        if not is_computed_count:
+        if not is_computed_metric:
             _validate_column_exists(df, plan.sort.by)
             columns_used.append(plan.sort.by)
 
@@ -547,8 +586,9 @@ def execute_query_plan(
             # agg_result is a DataFrame.
             working_df = agg_result  # type: ignore[assignment]
         else:
-            # Scalar result.
-            scalar_result = float(agg_result) if agg_result is not None else None
+            # Scalar result (guard against NaN / ±inf for clean JSON).
+            scalar_f = float(agg_result) if agg_result is not None else None
+            scalar_result = scalar_f if (scalar_f is not None and math.isfinite(scalar_f)) else None
             # Wrap the scalar in a one-row DataFrame for uniform downstream handling.
             working_df = pd.DataFrame(
                 [{plan.agg.col: scalar_result}]
@@ -565,14 +605,13 @@ def execute_query_plan(
     # ------------------------------------------------------------------
     if plan.sort and isinstance(working_df, pd.DataFrame) and not working_df.empty:
         sort_target = plan.sort.by
-        if (
-            plan.agg
-            and plan.agg.fn == "count"
-            and plan.group_by
-            and sort_target == plan.agg.col
-            and "Count" in working_df.columns
-        ):
-            sort_target = "Count"
+        if plan.agg and plan.group_by and sort_target == plan.agg.col:
+            if plan.agg.fn == "count" and "Count" in working_df.columns:
+                sort_target = "Count"
+            elif plan.agg.fn == "distinct_count" and f"{plan.agg.col}_distinct" in working_df.columns:
+                sort_target = f"{plan.agg.col}_distinct"
+            elif f"{plan.agg.col}_{plan.agg.fn}" in working_df.columns:
+                sort_target = f"{plan.agg.col}_{plan.agg.fn}"
 
         if sort_target in working_df.columns:
             working_df = _apply_sort(working_df, SortSpec(by=sort_target, desc=plan.sort.desc))
@@ -594,12 +633,16 @@ def execute_query_plan(
     # 7. Build result
     # ------------------------------------------------------------------
     if isinstance(working_df, pd.DataFrame):
-        # Replace NaN/NaT with None for clean JSON serialisation.
-        result_df = working_df.where(working_df.notna(), other=None)
+        # Replace ±inf and NaN/NaT with None for clean JSON serialisation.
+        clean_df = working_df.replace([np.inf, -np.inf], np.nan)
+        result_df = clean_df.where(clean_df.notna(), other=None)
         result_data = result_df.to_dict(orient="records")
         row_count = len(result_df)
     else:
-        result_data = [{"value": working_df}]
+        val_safe = working_df
+        if isinstance(val_safe, float) and not math.isfinite(val_safe):
+            val_safe = None
+        result_data = [{"value": val_safe}]
         row_count = 1
 
     return ExecutionResult(
