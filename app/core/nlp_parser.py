@@ -1107,25 +1107,25 @@ def _normalize_gemini_plan_payload(raw_obj: Any) -> Dict[str, Any]:
     return data
 
 
-def _collect_column_samples(col: str, ctx: SchemaContext) -> List[str]:
-    """Return up to 10 unique sample values for categorical/geo/low-card columns."""
+def _collect_column_samples(col: str, ctx: SchemaContext, limit: int = 15) -> List[str]:
+    """Return up to *limit* unique sample values for categorical/geo/low-card columns."""
     vals: List[str] = []
     seen: Set[str] = set()
-    for v in ctx.sample_values.get(col, [])[:10]:
+    for v in ctx.sample_values.get(col, [])[:limit]:
         sv = str(v)
         if sv not in seen:
             seen.add(sv)
             vals.append(sv)
-    if len(vals) < 10 and (col in ctx.categorical_columns or col in ctx.geo_columns):
+    if len(vals) < limit and (col in ctx.categorical_columns or col in ctx.geo_columns):
         for (c_name, _), canon_val in ctx.value_canonical_map.items():
             if c_name == col:
                 sv = str(canon_val)
                 if sv not in seen:
                     seen.add(sv)
                     vals.append(sv)
-                    if len(vals) >= 10:
+                    if len(vals) >= limit:
                         break
-    return vals[:10]
+    return vals[:limit]
 
 
 def _validate_plan_columns(plan: QueryPlan, ctx: SchemaContext) -> Optional[str]:
@@ -1158,49 +1158,39 @@ async def try_gemini_query_plan(
     if not api_key:
         return None, "GEMINI_API_KEY is not set"
 
-    model = os.getenv("GEMINI_MODEL", "gemini-2.5-pro").strip() or "gemini-2.5-pro"
+    model = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite").strip() or "gemini-3.1-flash-lite"
 
     try:
         import json
         import httpx
 
-        schema_desc = {
-            "columns": [
-                {
-                    "name": c,
-                    "type": ctx.column_types.get(c, "unknown"),
-                    **(
-                        {"sample_values": _collect_column_samples(c, ctx)}
-                        if (c in ctx.categorical_columns or c in ctx.geo_columns or _collect_column_samples(c, ctx))
-                        else {}
-                    ),
-                }
-                for c in ctx.column_names
-            ]
-        }
-        plan_json_schema = json.dumps(QueryPlan.model_json_schema())
-        examples_block = "\n\n".join(
-            f'Question: "{ex_q}"\nOutput: {json.dumps(ex_plan)}'
+        col_lines: List[str] = []
+        for c in ctx.column_names:
+            c_type = ctx.column_types.get(c, "unknown")
+            if c in ctx.categorical_columns or c in ctx.geo_columns:
+                samples = _collect_column_samples(c, ctx, limit=15)
+                col_lines.append(f"{c} ({c_type}): [{', '.join(samples)}]" if samples else f"{c} ({c_type})")
+            else:
+                col_lines.append(f"{c} ({c_type})")
+
+        compact_examples = "\n".join(
+            f'Q: {ex_q} -> {json.dumps({k: v for k, v in ex_plan.items() if v is not None}, separators=(",", ":"))}'
             for ex_q, ex_plan in _GEMINI_FEW_SHOT_EXAMPLES
         )
         system_prompt = (
-            "You are a deterministic tabular query planner.\n"
-            "Translate the user's question into strict JSON conforming exactly to this Pydantic JSON Schema:\n"
-            f"{plan_json_schema}\n\n"
-            "Few-shot format examples (illustrative column names only — in your output, use ONLY exact column names from Dataset Schema below):\n"
-            f"{examples_block}\n\n"
-            "Rules:\n"
-            "- Field names MUST match the schema exactly: operation, filter (list of {col, op, value}), group_by (list of str), agg ({col, fn} or null), sort ({by, desc} or null), limit (int >= 1 or null), time_intelligence ('TOTALYTD' | 'PREVIOUSMONTH' | null).\n"
-            "- Allowed enum values: operation in [aggregation, filter, sort, raw]; op in [==, !=, >, >=, <, <=, in]; fn in [sum, mean, count, distinct_count, min, max, std]. Use 'mean' (never 'avg').\n"
-            "- For rankings combined with totals/averages (e.g. 'Which category has the highest total revenue?'), keep agg.fn='sum' (or 'mean') and set sort={'by': agg.col, 'desc': true}.\n"
-            "- For multi-value subset filters (e.g. 'Cardiology and ICU', '2012 or 2016'), use op='in' with a JSON array in 'value'.\n"
-            "- Only use exact column names present in Dataset Schema.\n"
-            "- Return ONLY valid JSON with no markdown or commentary.\n"
-            f"Dataset Schema: {json.dumps(schema_desc)}"
+            "Return ONLY QueryPlan JSON (exact column names from Columns):\n"
+            '{"operation":"aggregation|filter|sort|raw",\n'
+            ' "filter":[{"col":"str","op":"==|!=|>|>=|<|<=|in","value":"val|list"}],\n'
+            ' "group_by":["str"],\n'
+            ' "agg":{"col":"str","fn":"sum|mean|count|distinct_count|min|max|std"}|null,\n'
+            ' "sort":{"by":"str","desc":true|false}|null,\n'
+            ' "limit":int|null,"time_intelligence":"TOTALYTD|PREVIOUSMONTH"|null}\n'
+            f"Examples:\n{compact_examples}\n"
+            "Columns:\n" + "\n".join(col_lines)
         )
 
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-        async with httpx.AsyncClient(timeout=25.0) as client:
+        async with httpx.AsyncClient(timeout=15.0) as client:
             resp = await client.post(
                 url,
                 headers={
@@ -1208,10 +1198,12 @@ async def try_gemini_query_plan(
                     "Content-Type": "application/json",
                 },
                 json={
-                    "contents": [{"parts": [{"text": f"{system_prompt}\n\nQuestion: {question}"}]}],
+                    "contents": [{"parts": [{"text": f"{system_prompt}\nQ: {question}"}]}],
                     "generationConfig": {
                         "temperature": 0.0,
+                        "maxOutputTokens": 256,
                         "responseMimeType": "application/json",
+                        "thinkingConfig": {"thinkingBudget": 0},
                     },
                 },
             )

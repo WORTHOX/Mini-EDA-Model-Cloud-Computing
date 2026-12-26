@@ -56,7 +56,7 @@ _UPLOAD_CHUNK_BYTES: int = 1024 * 1024     # 1 MB streaming chunks
 @asynccontextmanager
 async def _lifespan(_: FastAPI):
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    model = os.getenv("GEMINI_MODEL", "gemini-2.5-pro").strip() or "gemini-2.5-pro"
+    model = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite").strip() or "gemini-3.1-flash-lite"
     if api_key:
         print(f"[STARTUP] GEMINI_API_KEY detected (model={model})", flush=True)
     else:
@@ -227,6 +227,34 @@ def _parse_csv_bytes(contents: bytes) -> pd.DataFrame:
         return pd.read_csv(io.BytesIO(contents), encoding="utf-8-sig", low_memory=False)
     except UnicodeDecodeError:
         return pd.read_csv(io.BytesIO(contents), encoding="latin-1", low_memory=False)
+
+
+def _norm_filter_scalar(val: Any) -> Any:
+    """Normalize filter literal values for order/case-insensitive plan comparison."""
+    if isinstance(val, bool) or val is None:
+        return val
+    if isinstance(val, (int, float)):
+        return float(val)
+    text = str(val).strip()
+    try:
+        return float(text)
+    except ValueError:
+        return text.lower()
+
+
+def _plan_signature(plan: QueryPlan) -> tuple:
+    """Extract normalized analytical core (agg, group_by, filters, sort_desc) for agreement checks."""
+    agg_sig = (plan.agg.fn.value, plan.agg.col) if plan.agg is not None else None
+    gb_sig = frozenset(plan.group_by)
+    filter_items = []
+    for f in plan.filter:
+        if f.op.value == "in" and isinstance(f.value, (list, tuple)):
+            val_sig: Any = frozenset(_norm_filter_scalar(v) for v in f.value)
+        else:
+            val_sig = _norm_filter_scalar(f.value)
+        filter_items.append((f.col, f.op.value, val_sig))
+    sort_desc_sig = bool(plan.sort.desc) if plan.sort is not None else None
+    return (agg_sig, gb_sig, frozenset(filter_items), sort_desc_sig)
 
 
 def _plan_columns_valid(plan: QueryPlan, schema_ctx: SchemaContext) -> bool:
@@ -660,41 +688,53 @@ async def query_dataset(request: Request, payload: QueryRequest, debug: bool = F
     columns_meta = session.get("columns_meta") or await run_in_threadpool(classify_columns, df)
     q_lower = payload.question.lower()
 
-    # Step 1: Parse NL -> QueryPlan
-    # When GEMINI_API_KEY is configured, actively verify/plan every query with Gemini first,
-    # falling back to local NLQueryParser only if the key is unset or Gemini fails.
+    # Step 1: Local-First parsing + optional Gemini verification & override
+    local_plan: Optional[QueryPlan] = None
+    local_err: Optional[Exception] = None
+    try:
+        local_plan = await run_in_threadpool(parser.parse, payload.question, schema_ctx)
+    except Exception as exc:
+        local_err = exc
+
     query_plan: Optional[QueryPlan] = None
     engine_used: str = "local"
     engine_note: Optional[str] = None
-    parse_err: Optional[Exception] = None
 
     if os.getenv("GEMINI_API_KEY", "").strip():
         ai_result = await try_gemini_query_plan(payload.question, schema_ctx)
         if isinstance(ai_result, tuple):
-            ai_plan, gemini_err = ai_result
+            gemini_plan, gemini_err = ai_result
         else:
-            ai_plan, gemini_err = ai_result, None
+            gemini_plan, gemini_err = ai_result, None
 
-        if ai_plan is not None and _plan_columns_valid(ai_plan, schema_ctx):
-            query_plan = ai_plan
-            engine_used = "gemini"
+        gemini_valid = gemini_plan is not None and _plan_columns_valid(gemini_plan, schema_ctx)
+        if gemini_valid and local_plan is not None:
+            if _plan_signature(local_plan) == _plan_signature(gemini_plan):
+                query_plan = local_plan
+                engine_used = "local_verified"
+            else:
+                query_plan = gemini_plan
+                engine_used = "gemini_override"
+        elif gemini_valid:
+            query_plan = gemini_plan
+            engine_used = "gemini_override"
         else:
             reason = gemini_err or (
-                "Gemini referenced unknown column(s)" if ai_plan is not None else "Gemini returned no plan"
+                "Gemini referenced unknown column(s)" if gemini_plan is not None else "Gemini returned no plan"
             )
             engine_note = f"Gemini fallback: {reason[:160]}"
-
-    if query_plan is None:
-        try:
-            query_plan = await run_in_threadpool(parser.parse, payload.question, schema_ctx)
+            if local_plan is not None:
+                query_plan = local_plan
+                engine_used = "local"
+    else:
+        if local_plan is not None:
+            query_plan = local_plan
             engine_used = "local"
-        except Exception as exc:
-            parse_err = exc
 
     if query_plan is None:
-        detail = f"Could not parse the question: {parse_err}"
+        detail = f"Could not parse the question: {local_err}"
         if engine_note:
-            detail = f"{engine_note} | Local parser: {parse_err}"
+            detail = f"{engine_note} | Local parser: {local_err}"
         raise HTTPException(status_code=422, detail=detail)
 
     # Step 2: Distribution / Correlation analytical shortcuts (computed in threadpool)

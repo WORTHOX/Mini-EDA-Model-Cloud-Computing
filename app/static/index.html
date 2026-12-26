@@ -1688,11 +1688,22 @@
                 : 'None';
             const rowsMatched = res.total_rows_matched || (res.chart_payload?.data?.length || 0);
 
-            const isGemini = String(res.engine_used || '').toLowerCase() === 'gemini';
-            const engineLabel = isGemini ? 'ENGINE: GEMINI' : 'ENGINE: LOCAL';
-            const engineColor = isGemini ? 'var(--accent-green)' : 'var(--accent-blue)';
-            const engineBorder = isGemini ? 'rgba(74, 222, 128, 0.4)' : 'rgba(66, 133, 244, 0.4)';
-            const engineBg = isGemini ? 'rgba(74, 222, 128, 0.12)' : 'rgba(66, 133, 244, 0.12)';
+            const engineMode = String(res.engine_used || 'local').toLowerCase();
+            let engineLabel = 'ENGINE: LOCAL';
+            let engineColor = 'var(--text-muted)';
+            let engineBorder = 'var(--border-line)';
+            let engineBg = 'var(--bg-surface)';
+            if (engineMode === 'local_verified') {
+                engineLabel = 'ENGINE: LOCAL (VERIFIED)';
+                engineColor = 'var(--accent-green)';
+                engineBorder = 'rgba(74, 222, 128, 0.4)';
+                engineBg = 'rgba(74, 222, 128, 0.12)';
+            } else if (engineMode === 'gemini_override') {
+                engineLabel = 'ENGINE: GEMINI (OVERRIDE)';
+                engineColor = 'var(--accent-blue)';
+                engineBorder = 'rgba(66, 133, 244, 0.4)';
+                engineBg = 'rgba(66, 133, 244, 0.12)';
+            }
             const noteBadge = res.engine_note
                 ? `<span style="color:var(--border-line);">|</span><span class="meta-pill" style="color:var(--accent-gold); border-color:rgba(255,176,32,0.35);" title="${escapeHtml(res.engine_note)}">NOTE: <strong>${escapeHtml(res.engine_note)}</strong></span>`
                 : '';

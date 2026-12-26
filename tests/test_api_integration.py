@@ -412,9 +412,15 @@ class TestSecurityAndAsyncGemini:
         assert cors_mw
         assert cors_mw[0].kwargs.get("allow_credentials") is False
 
-    def test_gemini_active_planning_and_visible_error_fallback(self, client: TestClient, monkeypatch, capsys):
+    def test_gemini_local_first_verification_modes_and_error_fallback(self, client: TestClient, monkeypatch, capsys):
+        import asyncio
         import httpx
-        from app.core.nlp_parser import try_gemini_query_plan
+        import pandas as pd
+        from app.core.nlp_parser import (
+            _GEMINI_FEW_SHOT_EXAMPLES,
+            _normalize_gemini_plan_payload,
+            try_gemini_query_plan,
+        )
         from app.core.schema_profiler import SchemaProfiler
 
         raw = "Department,Cost,Category\nCardiology,500,A\nOncology,900,B\n".encode("utf-8")
@@ -425,31 +431,15 @@ class TestSecurityAndAsyncGemini:
         ).status_code == 200
 
         calls = []
+        plan_queue = {}
 
         async def fake_gemini(question, ctx):
             calls.append(question)
-            if "unmapped" in question:
-                return (
-                    QueryPlan(
-                        operation=OperationType.AGGREGATION,
-                        group_by=["Department"],
-                        agg={"col": "Cost", "fn": "sum"},
-                    ),
-                    None,
-                )
-            return (
-                QueryPlan(
-                    operation=OperationType.AGGREGATION,
-                    group_by=["Category"],
-                    agg={"col": "Cost", "fn": "sum"},
-                    sort={"by": "Cost", "desc": True},
-                ),
-                None,
-            )
+            return plan_queue[question], None
 
         monkeypatch.setattr(main_module, "try_gemini_query_plan", fake_gemini)
 
-        # 1. Without GEMINI_API_KEY: zero Gemini calls, engine_used='local', unrecognized query raises 422 cleanly
+        # 1. local mode (no GEMINI_API_KEY): zero Gemini calls; unrecognized query -> 422
         monkeypatch.delenv("GEMINI_API_KEY", raising=False)
         r_no_key = client.post(
             "/api/query",
@@ -466,38 +456,66 @@ class TestSecurityAndAsyncGemini:
         )
         assert r_local.status_code == 200
         assert r_local.json()["engine_used"] == "local"
+        assert "engine_note" not in r_local.json()
         assert len(calls) == 0
 
-        # 2. With GEMINI_API_KEY: Gemini is actively called on EVERY /api/query (even clear queries)
+        # 2. local_verified mode (local and Gemini agree on normalized analytical core)
         monkeypatch.setenv("GEMINI_API_KEY", "dummy-test-key")
-        r_active = client.post(
+        q_agree = "total cost by department"
+        plan_queue[q_agree] = QueryPlan(
+            operation=OperationType.AGGREGATION,
+            group_by=["Department"],
+            agg={"col": "Cost", "fn": "sum"},
+        )
+        r_verified = client.post(
             "/api/query",
             headers={"X-Session-ID": "s-gem"},
-            json={"question": "Which category has the highest total cost?"},
+            json={"question": q_agree},
         )
-        assert r_active.status_code == 200
-        assert calls == ["Which category has the highest total cost?"]
-        assert r_active.json()["engine_used"] == "gemini"
-        assert "engine_note" not in r_active.json()
+        assert r_verified.status_code == 200
+        assert calls[-1] == q_agree
+        assert r_verified.json()["engine_used"] == "local_verified"
+        assert "engine_note" not in r_verified.json()
 
+        # 3a. gemini_override mode (local and Gemini disagree -> execute Gemini plan)
+        q_disagree = "total cost by department"
+        plan_queue[q_disagree] = QueryPlan(
+            operation=OperationType.AGGREGATION,
+            group_by=["Category"],
+            agg={"col": "Cost", "fn": "mean"},
+            sort={"by": "Cost", "desc": True},
+        )
+        r_override = client.post(
+            "/api/query?debug=true",
+            headers={"X-Session-ID": "s-gem"},
+            json={"question": q_disagree},
+        )
+        assert r_override.status_code == 200
+        assert r_override.json()["engine_used"] == "gemini_override"
+        assert r_override.json()["query_plan"]["group_by"] == ["Category"]
+        assert r_override.json()["query_plan"]["agg"]["fn"] == "mean"
+
+        # 3b. gemini_override mode (local raises ValueError & Gemini succeeds)
+        q_unmapped = "xyzzy unmapped phrase"
+        plan_queue[q_unmapped] = QueryPlan(
+            operation=OperationType.AGGREGATION,
+            group_by=["Department"],
+            agg={"col": "Cost", "fn": "sum"},
+        )
         r_with_key = client.post(
             "/api/query",
             headers={"X-Session-ID": "s-gem"},
-            json={"question": "xyzzy unmapped phrase"},
+            json={"question": q_unmapped},
         )
         assert r_with_key.status_code == 200
-        assert r_with_key.json()["engine_used"] == "gemini"
+        assert r_with_key.json()["engine_used"] == "gemini_override"
         assert "Oncology" in r_with_key.json()["summary"]
 
-        # 3. Real try_gemini_query_plan unit tests with mocked httpx.AsyncClient:
-        #    a) verifies x-goog-api-key header, model endpoint, fenced JSON stripping, val->value & sort_desc mapping
-        #    b) verifies HTTP 400 / error logs [GEMINI ERROR] and returns (None, reason) for local fallback
-        import asyncio
-        import pandas as pd
-
+        # 4. Real try_gemini_query_plan tests with 7-value Department column (verifying ICU is NOT truncated)
+        depts = ["Cardiology", "Oncology", "Neurology", "Pediatrics", "Orthopedics", "Radiology", "ICU"]
         df_prof = pd.DataFrame({
-            "Department": ["Cardiology", "Oncology", "Neurology"] * 4,
-            "Cost": [100.0 + i for i in range(12)],
+            "Department": depts * 2,
+            "Cost": [100.0 + i for i in range(14)],
         })
         ctx = SchemaProfiler().analyze_schema(df_prof)
 
@@ -521,7 +539,7 @@ class TestSecurityAndAsyncGemini:
                 fenced = (
                     "```json\n"
                     '{"operation": "AGGREGATION", "aggregations": [{"fn": "SUM", "column": "Cost"}], '
-                    '"group_by": ["Department"], "filters": [{"col": "Department", "op": "IN", "val": ["Cardiology", "Oncology"]}], '
+                    '"group_by": ["Department"], "filters": [{"col": "Department", "op": "IN", "val": ["Cardiology", "ICU"]}], '
                     '"sort_desc": true, "limit": 5}\n'
                     "```"
                 )
@@ -533,21 +551,27 @@ class TestSecurityAndAsyncGemini:
         monkeypatch.setattr(httpx, "AsyncClient", MockAsyncClient)
         monkeypatch.delenv("GEMINI_MODEL", raising=False)
 
-        plan_ok, err_ok = asyncio.run(try_gemini_query_plan("compare Cardiology and Oncology total cost", ctx))
+        plan_ok, err_ok = asyncio.run(try_gemini_query_plan("compare Cardiology and ICU total cost", ctx))
         assert err_ok is None
         assert plan_ok is not None
         assert plan_ok.agg.fn.value == "sum" and plan_ok.filter[0].op.value == "in"
-        assert plan_ok.filter[0].value == ["Cardiology", "Oncology"]
+        assert plan_ok.filter[0].value == ["Cardiology", "ICU"]
         assert plan_ok.sort is not None and plan_ok.sort.desc is True
         assert captured_reqs[0]["headers"]["x-goog-api-key"] == "dummy-test-key"
-        assert "models/gemini-2.5-pro:generateContent" in captured_reqs[0]["url"]
-        assert captured_reqs[0]["timeout"] == 25.0
+        assert "models/gemini-3.1-flash-lite:generateContent" in captured_reqs[0]["url"]
+        assert captured_reqs[0]["timeout"] == 15.0
+        gen_cfg = captured_reqs[0]["json"]["generationConfig"]
+        assert gen_cfg == {
+            "temperature": 0.0,
+            "maxOutputTokens": 256,
+            "responseMimeType": "application/json",
+            "thinkingConfig": {"thinkingBudget": 0},
+        }
         sent_prompt = captured_reqs[0]["json"]["contents"][0]["parts"][0]["text"]
-        assert "FilterCondition" in sent_prompt and "AggregationSpec" in sent_prompt
-        assert "Billing_Amount_INR" in sent_prompt and "Hospital_Branch" in sent_prompt
-
-        # Verify casing/alias normalization for AVG -> mean & direct QueryPlan schema compatibility
-        from app.core.nlp_parser import _GEMINI_FEW_SHOT_EXAMPLES, _normalize_gemini_plan_payload
+        assert "$defs" not in sent_prompt
+        # Confirm 7th unique Department ("ICU") is included in Columns line, not truncated at 5
+        dept_line = next(ln for ln in sent_prompt.splitlines() if ln.startswith("Department ("))
+        assert "ICU" in dept_line and "Radiology" in dept_line
 
         for _, ex_plan in _GEMINI_FEW_SHOT_EXAMPLES:
             QueryPlan.model_validate(ex_plan)
@@ -563,14 +587,13 @@ class TestSecurityAndAsyncGemini:
         assert avg_plan.agg.fn.value == "mean" and avg_plan.group_by == ["Department"]
         assert avg_plan.sort is not None and avg_plan.sort.by == "Cost" and avg_plan.sort.desc is True
 
-        # Force HTTP 400 error and check [GEMINI ERROR] output + graceful local fallback via /api/query
+        # 5. Gemini HTTP 400 error logs [GEMINI ERROR] and falls back to local mode with engine_note
         mode["status"] = 400
         plan_err, err_msg = asyncio.run(try_gemini_query_plan("total cost by department", ctx))
         assert plan_err is None and err_msg is not None and "400" in err_msg
         out = capsys.readouterr().out
         assert "[GEMINI ERROR]" in out and "400" in out
 
-        # Unpatch main_module.try_gemini_query_plan so /api/query uses real function hitting mocked HTTP 400
         monkeypatch.setattr(main_module, "try_gemini_query_plan", try_gemini_query_plan)
         r_fallback = client.post(
             "/api/query",
@@ -592,4 +615,4 @@ class TestSecurityAndAsyncGemini:
         monkeypatch.delenv("GEMINI_MODEL", raising=False)
         with TestClient(app):
             pass
-        assert "[STARTUP] GEMINI_API_KEY detected (model=gemini-2.5-pro)" in capsys.readouterr().out
+        assert "[STARTUP] GEMINI_API_KEY detected (model=gemini-3.1-flash-lite)" in capsys.readouterr().out
