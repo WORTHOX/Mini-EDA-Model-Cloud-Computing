@@ -87,10 +87,10 @@
         }
 
         /* ═══════════════════════════════════════════════════════════════════════════
-           3. TOP NAVIGATION BAR (COMPACT 52PX HEIGHT)
+           3. TOP NAVIGATION BAR (72PX HEIGHT)
            ═══════════════════════════════════════════════════════════════════════════ */
         .top-nav {
-            height: 52px;
+            height: 72px;
             position: sticky;
             top: 0;
             z-index: 1000;
@@ -99,20 +99,20 @@
             display: flex;
             align-items: center;
             justify-content: space-between;
-            padding: 0 18px;
+            padding: 0 24px;
         }
 
         .brand-block {
             display: flex;
             flex-direction: column;
-            gap: 1px;
+            gap: 2px;
             user-select: none;
         }
 
         .brand-title {
             font-family: var(--font-mono);
             font-weight: 700;
-            font-size: 0.96rem;
+            font-size: 1.15rem;
             letter-spacing: 0.06em;
             color: var(--text-bright);
             display: flex;
@@ -122,12 +122,12 @@
 
         .brand-title .sys-code {
             color: var(--accent-cyan);
-            font-size: 0.85rem;
+            font-size: 0.9rem;
         }
 
         .brand-subtitle {
             font-family: var(--font-mono);
-            font-size: 0.6rem;
+            font-size: 0.68rem;
             letter-spacing: 0.12em;
             text-transform: uppercase;
             color: var(--text-muted);
@@ -136,27 +136,27 @@
         .nav-tabs {
             display: flex;
             align-items: center;
-            gap: 4px;
+            gap: 6px;
             height: 100%;
         }
 
         .nav-tab-btn {
-            height: 36px;
-            padding: 0 14px;
+            height: 44px;
+            padding: 0 18px;
             background: transparent;
             border: 1px solid transparent;
             border-bottom: 2px solid transparent;
             border-radius: var(--radius-sm) var(--radius-sm) 0 0;
             color: var(--text-muted);
             font-family: var(--font-mono);
-            font-size: 0.74rem;
+            font-size: 0.82rem;
             font-weight: 600;
             letter-spacing: 0.07em;
             text-transform: uppercase;
             cursor: pointer;
             display: flex;
             align-items: center;
-            gap: 6px;
+            gap: 8px;
             transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
             box-shadow: none !important;
         }
@@ -174,11 +174,11 @@
 
         .hotkey-badge {
             font-family: var(--font-mono);
-            font-size: 0.65rem;
+            font-size: 0.7rem;
             color: var(--text-faint);
             background: var(--bg-panel);
             border: 1px solid var(--border-line);
-            padding: 1px 5px;
+            padding: 2px 6px;
             border-radius: var(--radius-xs);
         }
 
@@ -190,19 +190,19 @@
         .nav-right-telemetry {
             display: flex;
             align-items: center;
-            gap: 8px;
+            gap: 10px;
         }
 
         .status-beacon {
             display: flex;
             align-items: center;
-            gap: 6px;
-            padding: 4px 10px;
+            gap: 7px;
+            padding: 6px 12px;
             background: var(--bg-panel);
             border: 1px solid var(--border-line);
             border-radius: var(--radius-sm);
             font-family: var(--font-mono);
-            font-size: 0.68rem;
+            font-size: 0.76rem;
             letter-spacing: 0.06em;
             color: var(--text-primary);
         }
@@ -221,34 +221,34 @@
 
         .dataset-tag {
             font-family: var(--font-mono);
-            font-size: 0.68rem;
+            font-size: 0.76rem;
             color: var(--accent-cyan);
             background: rgba(76, 201, 240, 0.08);
             border: 1px solid rgba(76, 201, 240, 0.25);
-            padding: 4px 10px;
+            padding: 6px 12px;
             border-radius: var(--radius-sm);
-            max-width: 220px;
+            max-width: 240px;
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
         }
 
         .btn-header-action {
-            height: 30px;
-            padding: 0 11px;
+            height: 36px;
+            padding: 0 14px;
             background: var(--bg-surface);
             border: 1px solid var(--border-line);
             border-radius: var(--radius-sm);
             color: var(--text-primary);
             font-family: var(--font-mono);
-            font-size: 0.7rem;
+            font-size: 0.76rem;
             font-weight: 600;
             letter-spacing: 0.06em;
             text-transform: uppercase;
             text-decoration: none;
             display: inline-flex;
             align-items: center;
-            gap: 5px;
+            gap: 6px;
             cursor: pointer;
             transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
             box-shadow: none !important;
@@ -988,7 +988,7 @@
 <body>
 
     <!-- ═══════════════════════════════════════════════════════════════════════════
-         TOP NAVIGATION BAR (52PX HEIGHT)
+         TOP NAVIGATION BAR (72PX HEIGHT)
          ═══════════════════════════════════════════════════════════════════════════ -->
     <header class="top-nav">
         <div class="brand-block">
